@@ -11,6 +11,7 @@ const QUICK_EMOJIS = ['📖', '⚔️', '🛡️', '✨', '❤️', '🔥', '⚡
 
 const DEFAULT_THEME = {
     srcChat: '#4caf7d', srcScenario: '#4d9eff', srcPreset: '#b06cff', srcOverride: '#f5b041',
+    presetTitle: '#eef0f7',
     bg: 'rgba(10, 10, 14, 0.96)', text: '#e8eaf0', muted: 'rgb(176, 176, 176)',
     accent: 'rgb(24, 71, 255)', accentDim: 'rgba(0, 51, 255, 0.4)', accentBg: 'rgba(98, 160, 234, 0.08)',
     headerBg: 'rgba(255, 255, 255, 0.04)', inputBg: 'rgba(0, 0, 0, 0.35)', danger: '#ff5c5c',
@@ -31,6 +32,7 @@ const COMBO_FIELDS = [
 const SOURCE_COLOR_FIELDS = [
     { key: 'srcChat', label: 'This Chat Color' }, { key: 'srcScenario', label: 'This Scenario Color' },
     { key: 'srcPreset', label: 'Preset Color (default)' }, { key: 'srcOverride', label: 'Override Color' },
+    { key: 'presetTitle', label: 'Preset Title Color (default)' },
 ];
 
 const THEME_FIELDS = [
@@ -47,7 +49,7 @@ const DEFAULT_SETTINGS = {
     enabled: true, showFloatingButton: true, floatingButtonPos: null, missingMode: 'empty',
     defaultField: 'description', defaultMacroCombo: [...DEFAULT_COMBO], replaceCharMacro: true, replaceUserMacro: true,
     defaultViewMode: 'remember', lastViewMode: 'list', imageQuality: 'thumbnail', galleryCardSize: 126,
-    animationsEnabled: true, solidNoBlur: false, presetDensity: 'showcase', // 'showcase' | 'compact'
+    animationsEnabled: true, solidNoBlur: false, presetDensity: 'showcase',
     pageSizeMode: '25', pageSizeCustom: 25, panelSize: 'default', dragMode: 'disabled',
     closeOnOutsideClick: false, defaultPlacement: { ...DEFAULT_PLACEMENT, customCombo: [...DEFAULT_COMBO] },
     customCombos: [], pinnedLorebooks: [], loreIcons: {}, loreImages: {},
@@ -85,14 +87,8 @@ const BASE_FIELD_OPTIONS = [
 ];
 
 let macrosRegistered = false, slashRegistered = false, wiHookRegistered = false, inlineDialogCallback = null;
-const activeStack = new Set();
-const loreBookCache = new Map();
-const lazyCharCache = new Map(); // read-only on-demand /api/characters/get cache
-const tokenCache = new Map();
-const expandedPresetDescs = new Set();
-let lastActiveSTEntries = new Set();
-let charMapCache = { ref: null, len: -1, byAvatar: new Map() };
-let searchTimer = null, presetSearchTimer = null;
+const activeStack = new Set(), loreBookCache = new Map(), lazyCharCache = new Map(), tokenCache = new Map(), expandedPresetDescs = new Set();
+let lastActiveSTEntries = new Set(), charMapCache = { ref: null, len: -1, byAvatar: new Map() }, searchTimer = null, presetSearchTimer = null;
 
 const uiState = {
     tab: 'chat', loreScope: 'chat', viewMode: 'list', showTheme: false, settingsTab: 'general',
@@ -100,8 +96,7 @@ const uiState = {
     editingPresetId: null, editorPresetId: null, editorDescMode: 'preview', editorImageDraft: '', popoverItem: null,
 };
 
-const measureCanvas = document.createElement('canvas');
-const measureCtx = measureCanvas.getContext('2d');
+const measureCanvas = document.createElement('canvas'), measureCtx = measureCanvas.getContext('2d');
 
 function normalizeComboArray(arr) {
     if (!Array.isArray(arr)) return [];
@@ -113,144 +108,70 @@ function normalizeComboArray(arr) {
 function getSettings() {
     const ctx = globalThis.SillyTavern?.getContext?.();
     if (!ctx) return { ...DEFAULT_SETTINGS, defaultMacroCombo: [...DEFAULT_COMBO], defaultPlacement: { ...DEFAULT_PLACEMENT, customCombo: [...DEFAULT_COMBO] }, theme: { ...DEFAULT_THEME } };
-    if (!ctx.extensionSettings[MODULE_NAME]) {
-        const legacy = ctx.extensionSettings[LEGACY_MODULE_NAME];
-        ctx.extensionSettings[MODULE_NAME] = legacy ? { ...legacy } : {};
-    }
-    const store = ctx.extensionSettings[MODULE_NAME];
-    if (store.dragMode === undefined && store.allowPanelDrag !== undefined) store.dragMode = store.allowPanelDrag ? 'enabled' : 'disabled';
-    for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
-        if (store[k] === undefined) store[k] = k === 'theme' ? { ...DEFAULT_THEME } : k === 'defaultPlacement' ? { ...DEFAULT_PLACEMENT, customCombo: [...DEFAULT_COMBO] } : k === 'defaultMacroCombo' ? [...DEFAULT_COMBO] : Array.isArray(v) ? [] : (v && typeof v === 'object') ? {} : v;
-    }
-    if (store.injectionEnabled !== undefined && store.enabled === undefined) store.enabled = Boolean(store.injectionEnabled);
-    if (store.viewMode && !store.lastViewMode) store.lastViewMode = store.viewMode;
-    for (const k of ['chats', 'scenarios', 'chatLore', 'scenarioLore', 'loreImages', 'loreIcons', 'chatPresets', 'scenarioPresets']) store[k] ??= {};
-    for (const k of ['presets', 'customCombos', 'pinnedLorebooks']) if (!Array.isArray(store[k])) store[k] = [];
-    if (!Array.isArray(store.defaultMacroCombo)) store.defaultMacroCombo = [...DEFAULT_COMBO];
-    store.defaultPlacement ??= {};
-    for (const [k, v] of Object.entries(DEFAULT_PLACEMENT)) if (store.defaultPlacement[k] === undefined) store.defaultPlacement[k] = k === 'customCombo' ? [...DEFAULT_COMBO] : v;
-    if (!Array.isArray(store.defaultPlacement.customCombo)) store.defaultPlacement.customCombo = [...DEFAULT_COMBO];
-    store.theme ??= {};
-    if (store.theme.srcChat === undefined && store.theme.success !== undefined) store.theme.srcChat = store.theme.success;
-    for (const [k, v] of Object.entries(DEFAULT_THEME)) if (store.theme[k] === undefined) store.theme[k] = v;
-    return store;
+    if (!ctx.extensionSettings[MODULE_NAME]) { const l = ctx.extensionSettings[LEGACY_MODULE_NAME]; ctx.extensionSettings[MODULE_NAME] = l ? { ...l } : {}; }
+    const s = ctx.extensionSettings[MODULE_NAME];
+    if (s.dragMode === undefined && s.allowPanelDrag !== undefined) s.dragMode = s.allowPanelDrag ? 'enabled' : 'disabled';
+    for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) if (s[k] === undefined) s[k] = k === 'theme' ? { ...DEFAULT_THEME } : k === 'defaultPlacement' ? { ...DEFAULT_PLACEMENT, customCombo: [...DEFAULT_COMBO] } : k === 'defaultMacroCombo' ? [...DEFAULT_COMBO] : Array.isArray(v) ? [] : (v && typeof v === 'object') ? {} : v;
+    if (s.injectionEnabled !== undefined && s.enabled === undefined) s.enabled = Boolean(s.injectionEnabled);
+    if (s.viewMode && !s.lastViewMode) s.lastViewMode = s.viewMode;
+    for (const k of ['chats', 'scenarios', 'chatLore', 'scenarioLore', 'loreImages', 'loreIcons', 'chatPresets', 'scenarioPresets']) s[k] ??= {};
+    for (const k of ['presets', 'customCombos', 'pinnedLorebooks']) if (!Array.isArray(s[k])) s[k] = [];
+    if (!Array.isArray(s.defaultMacroCombo)) s.defaultMacroCombo = [...DEFAULT_COMBO];
+    s.defaultPlacement ??= {};
+    for (const [k, v] of Object.entries(DEFAULT_PLACEMENT)) if (s.defaultPlacement[k] === undefined) s.defaultPlacement[k] = k === 'customCombo' ? [...DEFAULT_COMBO] : v;
+    if (!Array.isArray(s.defaultPlacement.customCombo)) s.defaultPlacement.customCombo = [...DEFAULT_COMBO];
+    s.theme ??= {};
+    if (s.theme.srcChat === undefined && s.theme.success !== undefined) s.theme.srcChat = s.theme.success;
+    for (const [k, v] of Object.entries(DEFAULT_THEME)) if (s.theme[k] === undefined) s.theme[k] = v;
+    return s;
 }
 
 function getCharByAvatarMap() {
-    const chars = globalThis.SillyTavern?.getContext?.()?.characters;
-    if (!Array.isArray(chars)) return new Map();
-    if (charMapCache.ref !== chars || charMapCache.len !== chars.length) {
-        const m = new Map();
-        for (const c of chars) if (c?.avatar) m.set(c.avatar, c);
-        charMapCache = { ref: chars, len: chars.length, byAvatar: m };
-    }
+    const chars = globalThis.SillyTavern?.getContext?.()?.characters; if (!Array.isArray(chars)) return new Map();
+    if (charMapCache.ref !== chars || charMapCache.len !== chars.length) { const m = new Map(); for (const c of chars) if (c?.avatar) m.set(c.avatar, c); charMapCache = { ref: chars, len: chars.length, byAvatar: m }; }
     return charMapCache.byAvatar;
 }
 
-// Read-only lazy-load detection & on-demand prefetch via /api/characters/get
-function isLazyStub(char) {
-    if (!char) return false;
-    return char.description === undefined && char.data?.description === undefined;
-}
-
-function getFullCharObject(avatar) {
-    const stub = getCharByAvatarMap().get(avatar);
-    if (stub && !isLazyStub(stub)) return stub;
-    return lazyCharCache.get(avatar) || stub || null;
-}
-
-async function prefetchCharIfStub(avatar) {
-    if (!avatar || lazyCharCache.has(avatar)) return lazyCharCache.get(avatar) || null;
-    const stub = getCharByAvatarMap().get(avatar);
-    if (stub && !isLazyStub(stub)) return stub;
-    const ctx = globalThis.SillyTavern?.getContext?.();
-    if (!ctx?.getRequestHeaders) return null;
-    try {
-        const res = await fetch('/api/characters/get', { method: 'POST', headers: ctx.getRequestHeaders(), body: JSON.stringify({ avatar_url: avatar }) });
-        if (!res.ok) return null;
-        const full = await res.json();
-        if (full && typeof full === 'object') { lazyCharCache.set(avatar, full); tokenCache.clear(); return full; }
-    } catch {}
+function isLazyStub(c) { return Boolean(c && c.description === undefined && c.data?.description === undefined); }
+function getFullCharObject(av) { const s = getCharByAvatarMap().get(av); return (s && !isLazyStub(s)) ? s : (lazyCharCache.get(av) || s || null); }
+async function prefetchCharIfStub(av) {
+    if (!av || lazyCharCache.has(av)) return lazyCharCache.get(av) || null;
+    const stub = getCharByAvatarMap().get(av); if (stub && !isLazyStub(stub)) return stub;
+    const ctx = globalThis.SillyTavern?.getContext?.(); if (!ctx?.getRequestHeaders) return null;
+    try { const r = await fetch('/api/characters/get', { method: 'POST', headers: ctx.getRequestHeaders(), body: JSON.stringify({ avatar_url: av }) }); if (!r.ok) return null; const f = await r.json(); if (f && typeof f === 'object') { lazyCharCache.set(av, f); tokenCache.clear(); return f; } } catch {}
     return null;
 }
-
 async function ensureActiveCharsPrefetched() {
     const s = getSettings(), ck = getCurrentChatKey(), sa = getCurrentScenarioAvatar();
     const avs = new Set([...Object.keys((sa && s.scenarios?.[sa]) || {}), ...Object.keys((ck && s.chats?.[ck]) || {})]);
     for (const p of [...getLinkedPresets('chat', ck), ...getLinkedPresets('scenario', sa)]) for (const a of Object.keys(p.entries || {})) avs.add(a);
-    const jobs = [];
-    for (const av of avs) {
-        const stub = getCharByAvatarMap().get(av);
-        if (stub && isLazyStub(stub) && !lazyCharCache.has(av)) jobs.push(prefetchCharIfStub(av));
-    }
+    const jobs = []; for (const av of avs) { const st = getCharByAvatarMap().get(av); if (st && isLazyStub(st) && !lazyCharCache.has(av)) jobs.push(prefetchCharIfStub(av)); }
     if (jobs.length) await Promise.all(jobs);
 }
+function hasUnloadedLazyStubs() { const ch = globalThis.SillyTavern?.getContext?.()?.characters; return Array.isArray(ch) && ch.length >= 2 && ch.some(c => isLazyStub(c) && !lazyCharCache.has(c.avatar)); }
 
-function hasUnloadedLazyStubs() {
-    const chars = globalThis.SillyTavern?.getContext?.()?.characters;
-    if (!Array.isArray(chars) || chars.length < 2) return false;
-    return chars.some(c => isLazyStub(c) && !lazyCharCache.has(c.avatar));
-}
-
-function estimateTokens(text) {
-    if (!text) return 0;
-    const len = String(text).length;
-    return len ? Math.max(1, Math.ceil(len / 4)) : 0;
-}
-
+function estimateTokens(t) { const l = t ? String(t).length : 0; return l ? Math.max(1, Math.ceil(l / 4)) : 0; }
 function formatTok(n) { return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n); }
-
 function getItemTokenEstimate(kind, key, cfg) {
-    const ctx = globalThis.SillyTavern?.getContext?.(), s = getSettings();
-    if (!ctx) return 0;
-    if (kind === 'lore') {
-        const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null;
-        return estimateTokens(raw?.content || '');
-    }
-    const char = getFullCharObject(key); if (!char) return 0;
-    const useDef = !cfg.field || cfg.field === 'default';
-    const fk = useDef ? (s.defaultPlacement?.field || s.defaultField) : cfg.field;
-    const combo = useDef ? (s.defaultPlacement?.customCombo || s.defaultMacroCombo) : (cfg.customCombo || s.defaultPlacement?.customCombo);
-    const ck = `${key}|${fk}|${Array.isArray(combo) ? combo.join(',') : ''}|${s.replaceCharMacro ? 1 : 0}|${s.replaceUserMacro ? 1 : 0}`;
+    const ctx = globalThis.SillyTavern?.getContext?.(), s = getSettings(); if (!ctx) return 0;
+    if (kind === 'lore') { const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null; return estimateTokens(raw?.content || ''); }
+    const ch = getFullCharObject(key); if (!ch) return 0;
+    const ud = !cfg.field || cfg.field === 'default', fk = ud ? (s.defaultPlacement?.field || s.defaultField) : cfg.field;
+    const cb = ud ? (s.defaultPlacement?.customCombo || s.defaultMacroCombo) : (cfg.customCombo || s.defaultPlacement?.customCombo);
+    const ck = `${key}|${fk}|${Array.isArray(cb) ? cb.join(',') : ''}|${s.replaceCharMacro ? 1 : 0}|${s.replaceUserMacro ? 1 : 0}`;
     if (tokenCache.has(ck)) return tokenCache.get(ck);
-    const content = resolveCardContent(char, fk, ctx, s, combo) || '';
-    const tok = estimateTokens(content);
-    tokenCache.set(ck, tok);
-    return tok;
+    const tok = estimateTokens(resolveCardContent(ch, fk, ctx, s, cb) || ''); tokenCache.set(ck, tok); return tok;
 }
-
-function computeBudgetSummary(items) {
-    let constant = 0, keyword = 0;
-    for (const it of items) {
-        if (!it.entry.cfg.enabled) continue;
-        const t = getItemTokenEstimate(it.kind, it.key, it.entry.cfg);
-        if (it.entry.cfg.strategy === 'keyword') keyword += t; else constant += t;
-    }
-    return { constant, keyword };
-}
+function computeBudgetSummary(items) { let constant = 0, keyword = 0; for (const it of items) { if (!it.entry.cfg.enabled) continue; const t = getItemTokenEstimate(it.kind, it.key, it.entry.cfg); if (it.entry.cfg.strategy === 'keyword') keyword += t; else constant += t; } return { constant, keyword }; }
 
 function getLorebookIcon(b) { return String(getSettings().loreIcons?.[b] || '').trim() || DEFAULT_LORE_ICON; }
 function getPresetColor(p) { return String(p?.color ?? '').trim() || getSettings().theme.srcPreset || DEFAULT_THEME.srcPreset; }
-function pickRandomPresetColor() {
-    const used = new Set(getSettings().presets.map(p => String(p.color || '').toLowerCase()));
-    const pool = PRESET_COLOR_PALETTE.filter(c => !used.has(c.toLowerCase()));
-    const arr = pool.length ? pool : PRESET_COLOR_PALETTE;
-    return arr[Math.floor(Math.random() * arr.length)];
-}
-function getUniqueName(raw, list, fallback) {
-    const base = String(raw ?? '').trim() || fallback, set = new Set(list.map(n => String(n ?? '').trim().toLowerCase()));
-    if (!set.has(base.toLowerCase())) return base;
-    let n = 2; while (set.has(`${base} (${n})`.toLowerCase())) n++;
-    return `${base} (${n})`;
-}
+function pickRandomPresetColor() { const used = new Set(getSettings().presets.map(p => String(p.color || '').toLowerCase())), pool = PRESET_COLOR_PALETTE.filter(c => !used.has(c.toLowerCase())), arr = pool.length ? pool : PRESET_COLOR_PALETTE; return arr[Math.floor(Math.random() * arr.length)]; }
+function getUniqueName(raw, list, fb) { const b = String(raw ?? '').trim() || fb, set = new Set(list.map(n => String(n ?? '').trim().toLowerCase())); if (!set.has(b.toLowerCase())) return b; let n = 2; while (set.has(`${b} (${n})`.toLowerCase())) n++; return `${b} (${n})`; }
 
 async function uploadImageToSTFiles(dataUrl, prefix = 'img') {
-    const ctx = globalThis.SillyTavern?.getContext?.();
-    if (!ctx?.getRequestHeaders || !String(dataUrl).startsWith('data:')) return dataUrl;
-    try {
-        const res = await fetch('/api/files/upload', { method: 'POST', headers: ctx.getRequestHeaders(), body: JSON.stringify({ name: `character-recaller_${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e4)}.jpg`, data: String(dataUrl).split(',')[1] }) });
-        return res.ok ? ((await res.json())?.path || dataUrl) : dataUrl;
-    } catch { return dataUrl; }
+    const ctx = globalThis.SillyTavern?.getContext?.(); if (!ctx?.getRequestHeaders || !String(dataUrl).startsWith('data:')) return dataUrl;
+    try { const r = await fetch('/api/files/upload', { method: 'POST', headers: ctx.getRequestHeaders(), body: JSON.stringify({ name: `character-recaller_${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e4)}.jpg`, data: String(dataUrl).split(',')[1] }) }); return r.ok ? ((await r.json())?.path || dataUrl) : dataUrl; } catch { return dataUrl; }
 }
 async function deleteUploadedFileIfOwned(path) {
     if (!path || !String(path).includes('character-recaller_')) return;
@@ -264,63 +185,57 @@ function getEffectivePageSize() { const s = getSettings(), m = String(s.pageSize
 
 function cleanupOrphanData() {
     const ctx = globalThis.SillyTavern?.getContext?.(); if (!ctx) return 0;
-    const s = getSettings(); let removed = 0;
-    const fixCombo = obj => {
-        if (!obj) return;
-        if (obj.field === 'description_personality') { obj.field = 'custom_combo'; if (!Array.isArray(obj.customCombo) || !obj.customCombo.length) obj.customCombo = [...DEFAULT_COMBO]; removed++; }
-        else if (String(obj.field || '').startsWith('combo:') && !s.customCombos.some(c => c.id === String(obj.field).slice(6))) { obj.field = 'description'; removed++; }
-    };
-    if (s.defaultField === 'description_personality') { s.defaultField = 'custom_combo'; s.defaultMacroCombo = [...DEFAULT_COMBO]; removed++; }
-    else if (String(s.defaultField || '').startsWith('combo:') && !s.customCombos.some(c => c.id === s.defaultField.slice(6))) { s.defaultField = 'description'; removed++; }
-    fixCombo(s.defaultPlacement);
-
-    const validAv = new Set((ctx.characters || []).map(c => c?.avatar).filter(Boolean));
-    if (validAv.size > 0) {
-        for (const [ck, map] of Object.entries(s.chats)) { if (!map || typeof map !== 'object') { delete s.chats[ck]; removed++; continue; } for (const [av, e] of Object.entries(map)) { if (!validAv.has(av)) { delete map[av]; removed++; } else fixCombo(e); } if (!Object.keys(map).length) delete s.chats[ck]; }
-        for (const [sa, map] of Object.entries(s.scenarios)) { if (!validAv.has(sa) || !map || typeof map !== 'object') { delete s.scenarios[sa]; removed++; continue; } for (const [av, e] of Object.entries(map)) { if (!validAv.has(av) || !e?.enabled) { delete map[av]; removed++; } else fixCombo(e); } if (!Object.keys(map).length) delete s.scenarios[sa]; }
-        for (const sa of Object.keys(s.scenarioLore)) if (!validAv.has(sa)) { delete s.scenarioLore[sa]; removed++; }
-        for (const sa of Object.keys(s.scenarioPresets)) if (!validAv.has(sa)) { delete s.scenarioPresets[sa]; removed++; }
-        for (const p of s.presets) { if (!p?.entries) continue; for (const [av, e] of Object.entries(p.entries)) { if (!validAv.has(av) || !e?.enabled) { delete p.entries[av]; removed++; } else fixCombo(e); } }
+    const s = getSettings(); let rem = 0;
+    const fc = obj => { if (!obj) return; if (obj.field === 'description_personality') { obj.field = 'custom_combo'; if (!Array.isArray(obj.customCombo) || !obj.customCombo.length) obj.customCombo = [...DEFAULT_COMBO]; rem++; } else if (String(obj.field || '').startsWith('combo:') && !s.customCombos.some(c => c.id === String(obj.field).slice(6))) { obj.field = 'description'; rem++; } };
+    if (s.defaultField === 'description_personality') { s.defaultField = 'custom_combo'; s.defaultMacroCombo = [...DEFAULT_COMBO]; rem++; }
+    else if (String(s.defaultField || '').startsWith('combo:') && !s.customCombos.some(c => c.id === s.defaultField.slice(6))) { s.defaultField = 'description'; rem++; }
+    fc(s.defaultPlacement);
+    const valid = new Set((ctx.characters || []).map(c => c?.avatar).filter(Boolean));
+    if (valid.size > 0) {
+        for (const [k, m] of Object.entries(s.chats)) { if (!m || typeof m !== 'object') { delete s.chats[k]; rem++; continue; } for (const [a, e] of Object.entries(m)) { if (!valid.has(a)) { delete m[a]; rem++; } else fc(e); } if (!Object.keys(m).length) delete s.chats[k]; }
+        for (const [sa, m] of Object.entries(s.scenarios)) { if (!valid.has(sa) || !m || typeof m !== 'object') { delete s.scenarios[sa]; rem++; continue; } for (const [a, e] of Object.entries(m)) { if (!valid.has(a) || !e?.enabled) { delete m[a]; rem++; } else fc(e); } if (!Object.keys(m).length) delete s.scenarios[sa]; }
+        for (const sa of Object.keys(s.scenarioLore)) if (!valid.has(sa)) { delete s.scenarioLore[sa]; rem++; }
+        for (const sa of Object.keys(s.scenarioPresets)) if (!valid.has(sa)) { delete s.scenarioPresets[sa]; rem++; }
+        for (const p of s.presets) { if (!p?.entries) continue; for (const [a, e] of Object.entries(p.entries)) { if (!valid.has(a) || !e?.enabled) { delete p.entries[a]; rem++; } else fc(e); } }
     }
-    const pinnedSet = new Set(s.pinnedLorebooks);
-    const isLoreValid = wk => { const p = parseLoreKey(wk); if (!p || !pinnedSet.has(p.bookName)) return false; const bd = loreBookCache.get(p.bookName); return (bd === undefined || bd === null) ? true : Boolean(bd.entries?.[p.uid]); };
-    for (const sn of ['chatLore', 'scenarioLore']) for (const [k, map] of Object.entries(s[sn])) { if (!map || typeof map !== 'object') { delete s[sn][k]; removed++; continue; } for (const [wk, e] of Object.entries(map)) if (!isLoreValid(wk) || (sn === 'scenarioLore' && !e?.enabled)) { delete map[wk]; removed++; } if (!Object.keys(map).length) delete s[sn][k]; }
-    for (const [wk, url] of Object.entries(s.loreImages)) if (!isLoreValid(wk)) { deleteUploadedFileIfOwned(url); delete s.loreImages[wk]; removed++; }
-    if (removed > 0) ctx.saveSettingsDebounced?.();
-    return removed;
+    const pset = new Set(s.pinnedLorebooks), lv = wk => { const p = parseLoreKey(wk); if (!p || !pset.has(p.bookName)) return false; const bd = loreBookCache.get(p.bookName); return (bd === undefined || bd === null) ? true : Boolean(bd.entries?.[p.uid]); };
+    for (const sn of ['chatLore', 'scenarioLore']) for (const [k, m] of Object.entries(s[sn])) { if (!m || typeof m !== 'object') { delete s[sn][k]; rem++; continue; } for (const [wk, e] of Object.entries(m)) if (!lv(wk) || (sn === 'scenarioLore' && !e?.enabled)) { delete m[wk]; rem++; } if (!Object.keys(m).length) delete s[sn][k]; }
+    for (const [wk, u] of Object.entries(s.loreImages)) if (!lv(wk)) { deleteUploadedFileIfOwned(u); delete s.loreImages[wk]; rem++; }
+    if (rem > 0) ctx.saveSettingsDebounced?.(); return rem;
 }
-
-function purgeLorebookData(book) {
-    const s = getSettings(), pref = `wi::${book}::`;
+function purgeLorebookData(b) {
+    const s = getSettings(), pref = `wi::${b}::`;
     for (const sn of ['chatLore', 'scenarioLore']) for (const [k, m] of Object.entries(s[sn])) { for (const wk of Object.keys(m || {})) if (wk.startsWith(pref)) delete m[wk]; if (!Object.keys(m || {}).length) delete s[sn][k]; }
-    for (const [wk, url] of Object.entries(s.loreImages)) if (wk.startsWith(pref)) { deleteUploadedFileIfOwned(url); delete s.loreImages[wk]; }
-    delete s.loreIcons[book]; loreBookCache.delete(book); s.pinnedLorebooks = s.pinnedLorebooks.filter(b => b !== book);
+    for (const [wk, u] of Object.entries(s.loreImages)) if (wk.startsWith(pref)) { deleteUploadedFileIfOwned(u); delete s.loreImages[wk]; }
+    delete s.loreIcons[b]; loreBookCache.delete(b); s.pinnedLorebooks = s.pinnedLorebooks.filter(x => x !== b);
 }
 
-function getCurrentScenarioAvatar() { const ctx = globalThis.SillyTavern?.getContext?.(); return (!ctx || ctx.characterId == null) ? null : (ctx.characters?.[ctx.characterId]?.avatar || null); }
+function getCurrentScenarioAvatar() { const c = globalThis.SillyTavern?.getContext?.(); return (!c || c.characterId == null) ? null : (c.characters?.[c.characterId]?.avatar || null); }
 function getCurrentChatKey() {
     const ctx = globalThis.SillyTavern?.getContext?.(); if (!ctx) return null;
-    const chatId = ctx.getCurrentChatId?.(); if (!chatId) return null;
-    const integrity = ctx.chatMetadata?.integrity;
-    if (integrity && typeof integrity === 'string') {
-        const k = `integrity:${integrity}`, lk = `chatid:${chatId}`, s = getSettings(); let mig = false;
-        for (const n of ['chats', 'chatLore', 'chatPresets']) if (!s[n][k] && s[n][lk]) { s[n][k] = s[n][lk]; delete s[n][lk]; mig = true; }
-        if (mig) ctx.saveSettingsDebounced();
-        return k;
+    const cid = ctx.getCurrentChatId?.(); if (!cid) return null;
+    const intg = ctx.chatMetadata?.integrity;
+    if (intg && typeof intg === 'string') {
+        const k = `integrity:${intg}`, lk = `chatid:${cid}`, s = getSettings(); let m = false;
+        for (const n of ['chats', 'chatLore', 'chatPresets']) if (!s[n][k] && s[n][lk]) { s[n][k] = s[n][lk]; delete s[n][lk]; m = true; }
+        if (m) ctx.saveSettingsDebounced(); return k;
     }
-    return `chatid:${chatId}`;
+    return `chatid:${cid}`;
 }
 
-function escapeHtml(str) { return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function escapeHtml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function renderSafeMarkdown(raw) {
     let t = escapeHtml(String(raw ?? '').trim()); if (!t) return '';
     const toks = [];
-    t = t.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${toks.push(`<code>${c}</code>`) - 1}\u0000`)
+    // Fenced triple-backtick code blocks first
+    t = t.replace(/```[^\n]*\n?([\s\S]*?)```/g, (_, code) => `\u0000${toks.push(`<pre><code>${code.replace(/\n$/, '')}</code></pre>`) - 1}\u0000`);
+    t = t.replace(/`([^`\n]+)`/g, (_, code) => `\u0000${toks.push(`<code>${code}</code>`) - 1}\u0000`)
         .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
         .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
         .replace(/\*([^*\n]+)\*/g, '<em>$1</em>').replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
     const out = []; let inL = false;
     for (const line of t.split('\n')) {
+        if (/^\u0000\d+\u0000$/.test(line.trim())) { if (inL) { out.push('</ul>'); inL = false; } out.push(line.trim()); continue; }
         const h = line.match(/^(#{1,3})\s+(.+)$/), li = line.match(/^\s*[-*]\s+(.+)$/), bq = line.match(/^&gt;\s?(.*)$/);
         if (li) { if (!inL) { out.push('<ul>'); inL = true; } out.push(`<li>${li[1]}</li>`); }
         else { if (inL) { out.push('</ul>'); inL = false; } if (h) out.push(`<h${h[1].length + 2}>${h[2]}</h${h[1].length + 2}>`); else if (bq) out.push(`<blockquote>${bq[1]}</blockquote>`); else if (!line.trim()) out.push('<div class="cr-md-gap"></div>'); else out.push(`<p>${line}</p>`); }
@@ -335,48 +250,27 @@ function cssColorToHex(s) {
     const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
     return rgb ? `#${[rgb[1], rgb[2], rgb[3]].map(n => Math.min(255, Math.max(0, Number(n))).toString(16).padStart(2, '0')).join('')}` : '#b06cff';
 }
-
-function hashStringToUid(str) {
-    let h = 2166136261, s = String(str ?? '');
-    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-    return 900000000 + (Math.abs(h >>> 0) % 99999999);
+function hashStringToUid(str) { let h = 2166136261, s = String(str ?? ''); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return 900000000 + (Math.abs(h >>> 0) % 99999999); }
+function buildAvatarImgHtml(ctx, av, alt, cls = '') {
+    if (!av) return ''; const full = `/characters/${encodeURIComponent(av)}`; let p = full, fb = '';
+    if (getSettings().imageQuality !== 'full') { const th = typeof ctx.getThumbnailUrl === 'function' ? ctx.getThumbnailUrl('avatar', av) : full; p = th; if (th !== full) fb = full; }
+    return `<img${cls ? ` class="${escapeHtml(cls)}"` : ''} src="${escapeHtml(p)}"${fb ? ` data-fallback="${escapeHtml(fb)}"` : ''} alt="${escapeHtml(alt)}" loading="lazy" decoding="async" draggable="false" onerror="if(this.dataset.fallback&&!this.dataset.triedFallback){this.dataset.triedFallback='1';this.src=this.dataset.fallback;}else{this.style.visibility='hidden';}" />`;
 }
-
-function buildAvatarImgHtml(ctx, avatar, altText, extraClass = '') {
-    if (!avatar) return '';
-    const full = `/characters/${encodeURIComponent(avatar)}`;
-    let primary = full, fb = '';
-    if (getSettings().imageQuality !== 'full') { const th = typeof ctx.getThumbnailUrl === 'function' ? ctx.getThumbnailUrl('avatar', avatar) : full; primary = th; if (th !== full) fb = full; }
-    return `<img${extraClass ? ` class="${escapeHtml(extraClass)}"` : ''} src="${escapeHtml(primary)}"${fb ? ` data-fallback="${escapeHtml(fb)}"` : ''} alt="${escapeHtml(altText)}" loading="lazy" decoding="async" draggable="false" onerror="if(this.dataset.fallback&&!this.dataset.triedFallback){this.dataset.triedFallback='1';this.src=this.dataset.fallback;}else{this.style.visibility='hidden';}" />`;
-}
-
-function buildCircleToggleHtml(id, key, checked, labelHtml) {
-    return `<button type="button" id="${escapeHtml(id)}" class="cr-check-row${checked ? ' is-checked' : ''}" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" data-setting-toggle="${escapeHtml(key)}"><span class="cr-circle-check"><i class="fa-solid fa-check"></i></span><span>${labelHtml}</span></button>`;
-}
+function buildCircleToggleHtml(id, key, checked, lbl) { return `<button type="button" id="${escapeHtml(id)}" class="cr-check-row${checked ? ' is-checked' : ''}" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" data-setting-toggle="${escapeHtml(key)}"><span class="cr-circle-check"><i class="fa-solid fa-check"></i></span><span>${lbl}</span></button>`; }
 
 function applyTheme() {
     const s = getSettings(), t = s.theme, sz = Math.min(400, Math.max(60, Number.parseInt(s.galleryCardSize, 10) || 126));
-    const vars = {
-        '--cr-src-chat': t.srcChat, '--cr-src-scenario': t.srcScenario, '--cr-src-preset': t.srcPreset, '--cr-src-override': t.srcOverride,
-        '--cr-bg': s.solidNoBlur ? 'rgb(12, 13, 18)' : t.bg, '--cr-text': t.text, '--cr-muted': t.muted, '--cr-accent': t.accent,
-        '--cr-accent-dim': t.accentDim, '--cr-accent-bg': t.accentBg, '--cr-header-bg': t.headerBg, '--cr-input-bg': t.inputBg,
-        '--cr-danger': t.danger, '--cr-border': t.border, '--cr-radius': t.radius, '--cr-blur': s.solidNoBlur ? 'none' : t.blur,
-        '--cr-font': t.font, '--cr-card-size': `${sz}px`,
-    };
+    const vars = { '--cr-src-chat': t.srcChat, '--cr-src-scenario': t.srcScenario, '--cr-src-preset': t.srcPreset, '--cr-src-override': t.srcOverride, '--cr-default-preset-title': t.presetTitle || '#eef0f7', '--cr-bg': s.solidNoBlur ? 'rgb(12, 13, 18)' : t.bg, '--cr-text': t.text, '--cr-muted': t.muted, '--cr-accent': t.accent, '--cr-accent-dim': t.accentDim, '--cr-accent-bg': t.accentBg, '--cr-header-bg': t.headerBg, '--cr-input-bg': t.inputBg, '--cr-danger': t.danger, '--cr-border': t.border, '--cr-radius': t.radius, '--cr-blur': s.solidNoBlur ? 'none' : t.blur, '--cr-font': t.font, '--cr-card-size': `${sz}px` };
     for (const sel of ['#cr_floating_panel', '#cr_floating_launcher', '#cr_card_popover', '#cr_active_list_popover', '#cr_macros_modal', '#cr_inline_dialog', '#cr_preset_editor_modal', '#cr_lore_picker_modal']) {
         const el = document.querySelector(sel); if (!el) continue;
         for (const [p, v] of Object.entries(vars)) el.style.setProperty(p, String(v));
-        el.classList.toggle('cr-no-anim', !s.animationsEnabled);
-        el.classList.toggle('is-solid', Boolean(s.solidNoBlur));
+        el.classList.toggle('cr-no-anim', !s.animationsEnabled); el.classList.toggle('is-solid', Boolean(s.solidNoBlur));
     }
 }
 
-// Viewport-safe fixed panel positioning (immune to RedBird / body transform traps)
 function positionFixedPanel() {
-    const $p = $('#cr_floating_panel');
-    if (!$p.length || !$p.hasClass('cr-open') || isDragEnabledNow()) return;
-    const vv = window.visualViewport, vw = vv ? vv.width : window.innerWidth, vh = vv ? vv.height : window.innerHeight;
-    const ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
+    const $p = $('#cr_floating_panel'); if (!$p.length || !$p.hasClass('cr-open') || isDragEnabledNow()) return;
+    const vv = window.visualViewport, vw = vv ? vv.width : window.innerWidth, vh = vv ? vv.height : window.innerHeight, ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
     const exp = getSettings().panelSize === 'expanded', mob = vw <= 640;
     const w = exp ? Math.round(vw * 0.98) : (mob ? Math.round(vw * 0.96) : Math.min(940, Math.round(vw * 0.95)));
     const h = exp ? Math.round(vh * (mob ? 0.95 : 0.94)) : (mob ? Math.round(vh * 0.84) : Math.min(760, Math.round(vh * 0.88)));
@@ -384,45 +278,30 @@ function positionFixedPanel() {
     st.setProperty('position', 'fixed', 'important'); st.setProperty('transform', 'none', 'important'); st.setProperty('margin', '0', 'important');
     st.setProperty('right', 'auto', 'important'); st.setProperty('bottom', 'auto', 'important');
     st.setProperty('width', `${w}px`, 'important'); st.setProperty('height', `${h}px`, 'important');
-    st.setProperty('left', `${Math.round(ox + Math.max(4, (vw - w) / 2))}px`, 'important');
-    st.setProperty('top', `${Math.round(oy + Math.max(4, (vh - h) / 2))}px`, 'important');
+    st.setProperty('left', `${Math.round(ox + Math.max(4, (vw - w) / 2))}px`, 'important'); st.setProperty('top', `${Math.round(oy + Math.max(4, (vh - h) / 2))}px`, 'important');
     st.setProperty('animation-name', getSettings().animationsEnabled ? 'crPopFree' : 'none', 'important');
 }
-
 function applyPanelLayout({ recenter = false } = {}) {
     const $p = $('#cr_floating_panel'); if (!$p.length) return;
-    const s = getSettings(), dr = isDragEnabledNow();
-    $p.toggleClass('is-expanded', s.panelSize === 'expanded');
+    const s = getSettings(), dr = isDragEnabledNow(); $p.toggleClass('is-expanded', s.panelSize === 'expanded');
     if (!dr) { $p.removeClass('is-draggable'); positionFixedPanel(); return; }
     if (recenter || !$p.hasClass('is-draggable') || !$p[0].style.left) {
         $p.addClass('is-draggable');
         if ($p.hasClass('cr-open')) {
-            const vv = window.visualViewport, vw = vv ? vv.width : window.innerWidth, vh = vv ? vv.height : window.innerHeight;
-            const exp = s.panelSize === 'expanded', w = Math.min(exp ? 1240 : 940, Math.round(vw * (exp ? 0.98 : 0.95))), h = Math.min(exp ? Math.round(vh * 0.94) : 760, Math.round(vh * 0.88));
-            const st = $p[0].style;
-            st.setProperty('transform', 'none', 'important'); st.setProperty('margin', '0', 'important');
-            st.setProperty('right', 'auto', 'important'); st.setProperty('bottom', 'auto', 'important');
-            st.setProperty('left', `${Math.max(6, Math.round((vw - w) / 2))}px`, 'important');
-            st.setProperty('top', `${Math.max(6, Math.round((vh - h) / 2))}px`, 'important');
+            const vv = window.visualViewport, vw = vv ? vv.width : window.innerWidth, vh = vv ? vv.height : window.innerHeight, exp = s.panelSize === 'expanded';
+            const w = Math.min(exp ? 1240 : 940, Math.round(vw * (exp ? 0.98 : 0.95))), h = Math.min(exp ? Math.round(vh * 0.94) : 760, Math.round(vh * 0.88)), st = $p[0].style;
+            st.setProperty('transform', 'none', 'important'); st.setProperty('margin', '0', 'important'); st.setProperty('right', 'auto', 'important'); st.setProperty('bottom', 'auto', 'important');
+            st.setProperty('left', `${Math.max(6, Math.round((vw - w) / 2))}px`, 'important'); st.setProperty('top', `${Math.max(6, Math.round((vh - h) / 2))}px`, 'important');
             st.setProperty('width', `${w}px`, 'important'); st.setProperty('height', `${h}px`, 'important');
         }
     } else clampPanelInBounds();
 }
-
 function clampPanelInBounds() {
     const $p = $('#cr_floating_panel'); if (!$p.length || !$p.hasClass('cr-open') || !isDragEnabledNow()) return;
     const r = $p[0].getBoundingClientRect(), w = Math.min(r.width, Math.max(300, window.innerWidth - 12)), h = Math.min(r.height, Math.max(280, window.innerHeight - 12));
     $p.css({ left: `${Math.round(Math.min(Math.max(6, window.innerWidth - w - 6), Math.max(6, r.left)))}px`, top: `${Math.round(Math.min(Math.max(6, window.innerHeight - h - 6), Math.max(6, r.top)))}px`, width: `${Math.round(w)}px`, height: `${Math.round(h)}px` });
 }
-
-function clampPopoverInBounds($pop) {
-    if (!$pop?.length || !$pop.hasClass('cr-open')) return;
-    const r = $pop[0].getBoundingClientRect(); let l = r.left, t = r.top;
-    if (l + r.width > window.innerWidth - 10) l = Math.max(10, window.innerWidth - r.width - 10);
-    if (t + r.height > window.innerHeight - 10) t = Math.max(10, window.innerHeight - r.height - 10);
-    if (l !== r.left || t !== r.top) $pop.css({ left: `${l}px`, top: `${t}px` });
-}
-
+function clampPopoverInBounds($p) { if (!$p?.length || !$p.hasClass('cr-open')) return; const r = $p[0].getBoundingClientRect(); let l = r.left, t = r.top; if (l + r.width > window.innerWidth - 10) l = Math.max(10, window.innerWidth - r.width - 10); if (t + r.height > window.innerHeight - 10) t = Math.max(10, window.innerHeight - r.height - 10); if (l !== r.left || t !== r.top) $p.css({ left: `${l}px`, top: `${t}px` }); }
 function applyFloatingButtonPosition() {
     const $b = $('#cr_floating_launcher'), pos = getSettings().floatingButtonPos; if (!$b.length) return;
     if (!pos) { $b.css({ left: 'auto', top: 'auto', right: '16px', bottom: '260px' }); return; }
@@ -436,90 +315,60 @@ function applyFloatingButtonPosition() {
 
 function makeLoreKey(b, uid) { return `wi::${b}::${String(uid)}`; }
 function parseLoreKey(k) { if (!String(k).startsWith('wi::')) return null; const r = String(k).slice(4), i = r.lastIndexOf('::'); return i === -1 ? null : { bookName: r.slice(0, i), uid: r.slice(i + 2) }; }
-function getAvailableLorebooks() {
-    const ctx = globalThis.SillyTavern?.getContext?.();
-    if (typeof ctx?.getWorldInfoNames === 'function') return ctx.getWorldInfoNames().filter(Boolean).sort((a, b) => a.localeCompare(b));
-    return [...new Set($('#world_editor_select option, #world_info option').map((_, o) => $(o).text().trim()).get().filter(n => n && !n.startsWith('--')))].sort((a, b) => a.localeCompare(b));
+function getAvailableLorebooks() { const ctx = globalThis.SillyTavern?.getContext?.(); return typeof ctx?.getWorldInfoNames === 'function' ? ctx.getWorldInfoNames().filter(Boolean).sort((a, b) => a.localeCompare(b)) : [...new Set($('#world_editor_select option, #world_info option').map((_, o) => $(o).text().trim()).get().filter(n => n && !n.startsWith('--')))].sort((a, b) => a.localeCompare(b)); }
+async function fetchLorebook(b, force = false) {
+    if (!b) return null; if (!force && loreBookCache.has(b)) return loreBookCache.get(b);
+    const ctx = globalThis.SillyTavern?.getContext?.(); if (typeof ctx?.loadWorldInfo !== 'function') { loreBookCache.set(b, null); return null; }
+    try { const d = await ctx.loadWorldInfo(b); if (d && typeof d === 'object' && d.entries) { loreBookCache.set(b, d); return d; } } catch {}
+    loreBookCache.set(b, null); return null;
 }
-async function fetchLorebook(book, force = false) {
-    if (!book) return null; if (!force && loreBookCache.has(book)) return loreBookCache.get(book);
-    const ctx = globalThis.SillyTavern?.getContext?.(); if (typeof ctx?.loadWorldInfo !== 'function') { loreBookCache.set(book, null); return null; }
-    try { const d = await ctx.loadWorldInfo(book); if (d && typeof d === 'object' && d.entries) { loreBookCache.set(book, d); return d; } } catch {}
-    loreBookCache.set(book, null); return null;
-}
-async function ensureLorebooksCached(names) { await Promise.all([...new Set((names || []).filter(Boolean))].filter(n => !loreBookCache.has(n)).map(n => fetchLorebook(n))); }
-
-function loreRawToConfig(raw, enabled = false) {
-    const pn = Number(raw?.position ?? 0);
-    let position = WI_NUM_TO_POS[pn] || 'before_char';
+async function ensureLorebooksCached(ns) { await Promise.all([...new Set((ns || []).filter(Boolean))].filter(n => !loreBookCache.has(n)).map(n => fetchLorebook(n))); }
+function loreRawToConfig(raw, en = false) {
+    const pn = Number(raw?.position ?? 0); let position = WI_NUM_TO_POS[pn] || 'before_char';
     if (pn === 4) position = Number(raw?.role ?? 0) === 1 ? 'at_depth_user' : (Number(raw?.role ?? 0) === 2 ? 'at_depth_assistant' : 'at_depth_system');
     const pr = Number.parseInt(raw?.probability, 10), ord = Number.parseInt(raw?.order, 10), dep = Number.parseInt(raw?.depth, 10);
-    return { enabled: Boolean(enabled), strategy: raw?.constant ? 'constant' : 'keyword', keywords: Array.isArray(raw?.key) ? raw.key.join(', ') : String(raw?.key ?? ''), position, depth: Number.isFinite(dep) ? Math.max(0, dep) : 4, order: Number.isFinite(ord) ? Math.max(0, ord) : 100, trigger: Number.isFinite(pr) ? Math.min(100, Math.max(0, pr)) : 100 };
+    return { enabled: Boolean(en), strategy: raw?.constant ? 'constant' : 'keyword', keywords: Array.isArray(raw?.key) ? raw.key.join(', ') : String(raw?.key ?? ''), position, depth: Number.isFinite(dep) ? Math.max(0, dep) : 4, order: Number.isFinite(ord) ? Math.max(0, ord) : 100, trigger: Number.isFinite(pr) ? Math.min(100, Math.max(0, pr)) : 100 };
 }
-function getLoreEntryTitle(raw) { const c = String(raw?.comment ?? '').trim(); return c || ((Array.isArray(raw?.key) && raw.key.length) ? raw.key.join(', ') : `Entry #${raw?.uid ?? '?'}`); }
-
+function getLoreEntryTitle(raw) { return String(raw?.comment ?? '').trim() || ((Array.isArray(raw?.key) && raw.key.length) ? raw.key.join(', ') : `Entry #${raw?.uid ?? '?'}`); }
 function getActiveLorebooksInST(scope = 'chat') {
-    const ctx = globalThis.SillyTavern?.getContext?.(), active = new Set(); if (!ctx) return active;
-    $('#world_info option:selected').each((_, o) => { const t = $(o).text().trim(); if (t) active.add(t); });
-    const g = ctx.extensionSettings?.world_info?.globalSelect || ctx.worldInfo?.globalSelect;
-    if (Array.isArray(g)) for (const b of g) if (b) active.add(b);
+    const ctx = globalThis.SillyTavern?.getContext?.(), act = new Set(); if (!ctx) return act;
+    $('#world_info option:selected').each((_, o) => { const t = $(o).text().trim(); if (t) act.add(t); });
+    const g = ctx.extensionSettings?.world_info?.globalSelect || ctx.worldInfo?.globalSelect; if (Array.isArray(g)) for (const b of g) if (b) act.add(b);
     const ch = ctx.characterId != null ? ctx.characters?.[ctx.characterId] : null;
-    if (ch?.data?.extensions?.world) active.add(ch.data.extensions.world);
-    if (Array.isArray(ch?.data?.extensions?.extra_worlds)) for (const b of ch.data.extensions.extra_worlds) if (b) active.add(b);
-    if (scope === 'chat') {
-        if (ctx.chatMetadata?.world_info) active.add(ctx.chatMetadata.world_info);
-        if (ctx.powerUserSettings?.persona_description_lorebook) active.add(ctx.powerUserSettings.persona_description_lorebook);
-    }
-    return active;
+    if (ch?.data?.extensions?.world) act.add(ch.data.extensions.world);
+    if (Array.isArray(ch?.data?.extensions?.extra_worlds)) for (const b of ch.data.extensions.extra_worlds) if (b) act.add(b);
+    if (scope === 'chat') { if (ctx.chatMetadata?.world_info) act.add(ctx.chatMetadata.world_info); if (ctx.powerUserSettings?.persona_description_lorebook) act.add(ctx.powerUserSettings.persona_description_lorebook); }
+    return act;
 }
-function isLoreEntryActiveInST(book, uid, raw, scope = 'chat') { return Boolean(raw && raw.disable !== true && (lastActiveSTEntries.has(makeLoreKey(book, uid)) || getActiveLorebooksInST(scope).has(book))); }
-function showAlreadyActiveInSTWarning(title) {
-    const msg = `"${title}" is already turned on and active in SillyTavern's Lorebooks for this chat/scenario. Disable it in ST's Lorebook Manager first to manage it here.`;
-    if (globalThis.toastr?.warning) toastr.warning(msg, 'Character Recaller', { timeOut: 6000, extendedTimeOut: 2000 });
-    else openInlineDialog({ title: 'Already Active in ST', message: msg, confirmLabel: 'OK', onConfirm: () => {} });
-}
+function isLoreEntryActiveInST(b, uid, raw, sc = 'chat') { return Boolean(raw && raw.disable !== true && (lastActiveSTEntries.has(makeLoreKey(b, uid)) || getActiveLorebooksInST(sc).has(b))); }
+function showAlreadyActiveInSTWarning(t) { const m = `"${t}" is already turned on and active in SillyTavern's Lorebooks for this chat/scenario. Disable it in ST's Lorebook Manager first to manage it here.`; if (globalThis.toastr?.warning) toastr.warning(m, 'Character Recaller', { timeOut: 6000, extendedTimeOut: 2000 }); else openInlineDialog({ title: 'Already Active in ST', message: m, confirmLabel: 'OK', onConfirm: () => {} }); }
 
-// ---------- Effective Cast Resolution ----------
+// ---------- Resolution ----------
 
-function defaultEntryConfig() {
-    const dp = getSettings().defaultPlacement || DEFAULT_PLACEMENT;
-    return { enabled: false, strategy: dp.strategy || 'constant', keywords: '', position: dp.position || 'before_char', depth: Number.isFinite(Number(dp.depth)) ? Number(dp.depth) : 4, order: Number.isFinite(Number(dp.order)) ? Number(dp.order) : 100, trigger: Number.isFinite(Number(dp.trigger)) ? Number(dp.trigger) : 100, field: 'default', customCombo: [...(dp.customCombo || DEFAULT_COMBO)] };
-}
+function defaultEntryConfig() { const dp = getSettings().defaultPlacement || DEFAULT_PLACEMENT; return { enabled: false, strategy: dp.strategy || 'constant', keywords: '', position: dp.position || 'before_char', depth: Number.isFinite(Number(dp.depth)) ? Number(dp.depth) : 4, order: Number.isFinite(Number(dp.order)) ? Number(dp.order) : 100, trigger: Number.isFinite(Number(dp.trigger)) ? Number(dp.trigger) : 100, field: 'default', customCombo: [...(dp.customCombo || DEFAULT_COMBO)] }; }
 function configsEqual(a, b, isLore = false) {
     if (!a || !b) return false;
     const norm = c => { const st = c.strategy || 'constant', p = c.position || 'before_char', f = c.field || 'default'; return { e: Boolean(c.enabled), st, kw: st === 'keyword' ? String(c.keywords ?? '').trim() : '', p, d: p.startsWith('at_depth_') ? (Number.parseInt(c.depth, 10) || 0) : 0, o: Number.parseInt(c.order, 10) || 0, tr: Number.parseInt(c.trigger, 10) || 0, f: isLore ? '' : f, cb: (!isLore && f === 'custom_combo') ? normalizeComboArray(c.customCombo).join(',') : '' }; };
-    const x = norm(a), y = norm(b);
-    return x.e === y.e && x.st === y.st && x.kw === y.kw && x.p === y.p && x.d === y.d && x.o === y.o && x.tr === y.tr && x.f === y.f && x.cb === y.cb;
+    const x = norm(a), y = norm(b); return x.e === y.e && x.st === y.st && x.kw === y.kw && x.p === y.p && x.d === y.d && x.o === y.o && x.tr === y.tr && x.f === y.f && x.cb === y.cb;
 }
-function getLinkedPresets(scope, key) { const s = getSettings(), ids = scope === 'chat' ? (key ? (s.chatPresets?.[key] || []) : []) : (key ? (s.scenarioPresets?.[key] || []) : []); return Array.isArray(ids) && ids.length ? ids.map(id => s.presets.find(p => p.id === id)).filter(Boolean) : []; }
+function getLinkedPresets(sc, k) { const s = getSettings(), ids = sc === 'chat' ? (k ? (s.chatPresets?.[k] || []) : []) : (k ? (s.scenarioPresets?.[k] || []) : []); return Array.isArray(ids) && ids.length ? ids.map(id => s.presets.find(p => p.id === id)).filter(Boolean) : []; }
 function collectBaseSources(av) {
-    const s = getSettings(), ck = getCurrentChatKey(), sa = getCurrentScenarioAvatar(), src = [];
-    const sr = sa ? s.scenarios?.[sa]?.[av] : null;
+    const s = getSettings(), ck = getCurrentChatKey(), sa = getCurrentScenarioAvatar(), src = [], sr = sa ? s.scenarios?.[sa]?.[av] : null;
     if (sr?.enabled) src.push({ type: 'scenario', label: 'Scenario', color: s.theme.srcScenario, presetId: null, presetName: null, cfg: { ...defaultEntryConfig(), ...sr } });
-    const seen = new Set();
-    for (const p of [...getLinkedPresets('chat', ck), ...getLinkedPresets('scenario', sa)]) { if (seen.has(p.id)) continue; seen.add(p.id); const r = p.entries?.[av]; if (r?.enabled) src.push({ type: 'preset', label: `Preset: ${p.name}`, color: getPresetColor(p), presetId: p.id, presetName: p.name, cfg: { ...defaultEntryConfig(), ...r } }); }
+    const seen = new Set(); for (const p of [...getLinkedPresets('chat', ck), ...getLinkedPresets('scenario', sa)]) { if (seen.has(p.id)) continue; seen.add(p.id); const r = p.entries?.[av]; if (r?.enabled) src.push({ type: 'preset', label: `Preset: ${p.name}`, color: getPresetColor(p), presetId: p.id, presetName: p.name, cfg: { ...defaultEntryConfig(), ...r } }); }
     return src;
 }
 function resolveEffectiveChatEntry(av) {
     const s = getSettings(), ck = getCurrentChatKey(), cr = ck ? (s.chats?.[ck]?.[av] || null) : null, bs = collectBaseSources(av), tb = bs[0] || null;
-    if (cr) {
-        const cfg = { ...defaultEntryConfig(), ...cr };
-        if (tb && !configsEqual(cfg, tb.cfg)) return { cfg, source: 'override', sourceColor: s.theme.srcOverride, presetName: tb.presetName, baseSources: bs, hasChatOverride: true, hasBase: true };
-        if (tb) return { cfg: { ...tb.cfg }, source: tb.type, sourceColor: tb.color, presetName: tb.presetName, baseSources: bs, hasChatOverride: false, hasBase: true };
-        if (cfg.enabled) return { cfg, source: 'chat', sourceColor: s.theme.srcChat, presetName: null, baseSources: [], hasChatOverride: true, hasBase: false };
-    } else if (tb) return { cfg: { ...tb.cfg }, source: tb.type, sourceColor: tb.color, presetName: tb.presetName, baseSources: bs, hasChatOverride: false, hasBase: true };
+    if (cr) { const cfg = { ...defaultEntryConfig(), ...cr }; if (tb && !configsEqual(cfg, tb.cfg)) return { cfg, source: 'override', sourceColor: s.theme.srcOverride, presetName: tb.presetName, baseSources: bs, hasChatOverride: true, hasBase: true }; if (tb) return { cfg: { ...tb.cfg }, source: tb.type, sourceColor: tb.color, presetName: tb.presetName, baseSources: bs, hasChatOverride: false, hasBase: true }; if (cfg.enabled) return { cfg, source: 'chat', sourceColor: s.theme.srcChat, presetName: null, baseSources: [], hasChatOverride: true, hasBase: false }; }
+    else if (tb) return { cfg: { ...tb.cfg }, source: tb.type, sourceColor: tb.color, presetName: tb.presetName, baseSources: bs, hasChatOverride: false, hasBase: true };
     return { cfg: defaultEntryConfig(), source: 'none', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false };
 }
 function resolveEffectiveLoreEntry(wk, raw) {
-    const s = getSettings(), ck = getCurrentChatKey(), sa = getCurrentScenarioAvatar();
-    const cr = ck ? (s.chatLore?.[ck]?.[wk] || null) : null, sr = sa ? (s.scenarioLore?.[sa]?.[wk] || null) : null;
+    const s = getSettings(), ck = getCurrentChatKey(), sa = getCurrentScenarioAvatar(), cr = ck ? (s.chatLore?.[ck]?.[wk] || null) : null, sr = sa ? (s.scenarioLore?.[sa]?.[wk] || null) : null;
     const bc = loreRawToConfig(raw, false), saOn = Boolean(sr?.enabled), bs = saOn ? [{ type: 'scenario', label: 'Scenario', color: s.theme.srcScenario, cfg: { ...bc, ...sr } }] : [];
-    if (cr) {
-        const cfg = { ...bc, ...cr };
-        if (saOn && !configsEqual(cfg, bs[0].cfg, true)) return { cfg, source: 'override', sourceColor: s.theme.srcOverride, presetName: null, baseSources: bs, hasChatOverride: true, hasBase: true };
-        if (saOn) return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, baseSources: bs, hasChatOverride: false, hasBase: true };
-        if (cfg.enabled) return { cfg, source: 'chat', sourceColor: s.theme.srcChat, presetName: null, baseSources: [], hasChatOverride: true, hasBase: false };
-    } else if (saOn) return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, baseSources: bs, hasChatOverride: false, hasBase: true };
+    if (cr) { const cfg = { ...bc, ...cr }; if (saOn && !configsEqual(cfg, bs[0].cfg, true)) return { cfg, source: 'override', sourceColor: s.theme.srcOverride, presetName: null, baseSources: bs, hasChatOverride: true, hasBase: true }; if (saOn) return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, baseSources: bs, hasChatOverride: false, hasBase: true }; if (cfg.enabled) return { cfg, source: 'chat', sourceColor: s.theme.srcChat, presetName: null, baseSources: [], hasChatOverride: true, hasBase: false }; }
+    else if (saOn) return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, baseSources: bs, hasChatOverride: false, hasBase: true };
     return { cfg: bc, source: 'none', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false };
 }
 
@@ -534,47 +383,37 @@ function getEffectiveActiveCast() {
     for (const wk of wks) { const p = parseLoreKey(wk); if (!p || !pset.has(p.bookName)) continue; const raw = loreBookCache.get(p.bookName)?.entries?.[p.uid]; if (!raw) continue; const e = resolveEffectiveLoreEntry(wk, raw); if (e.cfg.enabled) active.push({ kind: 'lore', key: wk, bookName: p.bookName, uid: p.uid, rawEntry: raw, name: getLoreEntryTitle(raw), ...e }); }
     return active.sort((a, b) => a.name.localeCompare(b.name));
 }
-
 function getActiveSessionGroups() {
-    const active = getEffectiveActiveCast(), groups = [];
-    const ci = active.filter(i => i.source === 'chat' || i.source === 'override'), si = active.filter(i => i.source === 'scenario'), pi = active.filter(i => i.source === 'preset');
-    if (ci.length) groups.push({ title: 'This Chat', cls: 'is-chat', color: '', items: ci });
-    if (si.length) groups.push({ title: 'This Scenario', cls: 'is-scenario', color: '', items: si });
-    if (pi.length) {
-        const bp = new Map();
-        for (const it of pi) { const pn = it.presetName || 'Preset'; if (!bp.has(pn)) bp.set(pn, { color: it.sourceColor, items: [] }); bp.get(pn).items.push(it); }
-        for (const [pn, d] of bp.entries()) groups.push({ title: `Preset: ${pn}`, cls: 'is-preset', color: d.color || '', items: d.items });
-    }
-    return groups;
+    const act = getEffectiveActiveCast(), gs = [];
+    const ci = act.filter(i => i.source === 'chat' || i.source === 'override'), si = act.filter(i => i.source === 'scenario'), pi = act.filter(i => i.source === 'preset');
+    if (ci.length) gs.push({ title: 'This Chat', cls: 'is-chat', color: '', items: ci });
+    if (si.length) gs.push({ title: 'This Scenario', cls: 'is-scenario', color: '', items: si });
+    if (pi.length) { const bp = new Map(); for (const it of pi) { const pn = it.presetName || 'Preset'; if (!bp.has(pn)) bp.set(pn, { color: it.sourceColor, items: [] }); bp.get(pn).items.push(it); } for (const [pn, d] of bp.entries()) gs.push({ title: `Preset: ${pn}`, cls: 'is-preset', color: d.color || '', items: d.items }); }
+    return gs;
 }
-
 function updateLauncherBadge() { const $b = $('#cr_launcher_badge'); if (!$b.length) return; const n = getEffectiveActiveCast().length; $b.text(String(n)).toggleClass('cr-hidden', n === 0); }
 function applyFloatingButtonVisibility() { const s = getSettings(), $b = $('#cr_floating_launcher'); if (!$b.length) return; $b.toggleClass('cr-hidden', !s.enabled || !s.showFloatingButton); applyFloatingButtonPosition(); updateLauncherBadge(); }
-function togglePresetLink(scope, key, id) { if (!key || !id) return; const s = getSettings(), st = scope === 'chat' ? s.chatPresets : s.scenarioPresets; st[key] ??= []; const i = st[key].indexOf(id); if (i === -1) st[key].push(id); else st[key].splice(i, 1); if (!st[key].length) delete st[key]; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); }
-function isPresetLinked(scope, key, id) { const st = scope === 'chat' ? getSettings().chatPresets : getSettings().scenarioPresets; return Boolean(key && id && Array.isArray(st?.[key]) && st[key].includes(id)); }
+function togglePresetLink(sc, k, id) { if (!k || !id) return; const s = getSettings(), st = sc === 'chat' ? s.chatPresets : s.scenarioPresets; st[k] ??= []; const i = st[k].indexOf(id); if (i === -1) st[k].push(id); else st[k].splice(i, 1); if (!st[k].length) delete st[k]; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); }
+function isPresetLinked(sc, k, id) { const st = sc === 'chat' ? getSettings().chatPresets : getSettings().scenarioPresets; return Boolean(k && id && Array.isArray(st?.[k]) && st[k].includes(id)); }
 function purgePresetLinks(id) { const s = getSettings(); for (const st of [s.chatPresets, s.scenarioPresets]) for (const k of Object.keys(st || {})) { st[k] = (st[k] || []).filter(x => x !== id); if (!st[k].length) delete st[k]; } }
 
-function autoSizeSelect(el) {
-    if (!el || el.tagName !== 'SELECT') return; const opt = el.options[el.selectedIndex]; if (!opt) return;
-    const st = window.getComputedStyle(el); measureCtx.font = `${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
-    el.style.width = `${Math.ceil(measureCtx.measureText(opt.text).width + (parseFloat(st.paddingLeft) || 7) + (parseFloat(st.paddingRight) || 20) + (parseFloat(st.borderLeftWidth) || 0) + (parseFloat(st.borderRightWidth) || 0) + 8)}px`;
-}
-function autoSizeAllSelects(root) { $(root).find('select.cr-autosize').each(function () { autoSizeSelect(this); }); }
+function autoSizeSelect(el) { if (!el || el.tagName !== 'SELECT') return; const opt = el.options[el.selectedIndex]; if (!opt) return; const st = window.getComputedStyle(el); measureCtx.font = `${st.fontWeight} ${st.fontSize} ${st.fontFamily}`; el.style.width = `${Math.ceil(measureCtx.measureText(opt.text).width + (parseFloat(st.paddingLeft) || 7) + (parseFloat(st.paddingRight) || 20) + (parseFloat(st.borderLeftWidth) || 0) + (parseFloat(st.borderRightWidth) || 0) + 8)}px`; }
+function autoSizeAllSelects(r) { $(r).find('select.cr-autosize').each(function () { autoSizeSelect(this); }); }
 function getSourceClass(s) { return s === 'chat' ? 'src-chat' : s === 'scenario' ? 'src-scenario' : s === 'preset' ? 'src-preset' : s === 'override' ? 'src-override' : 'src-none'; }
 function getItemColorStyle(e) { return e?.source === 'preset' && e.sourceColor ? `--cr-item-color:${e.sourceColor};` : ''; }
 function getSortRank(e, isChat) { return !isChat ? (e.cfg.enabled ? 0 : 5) : (e.source === 'chat' && e.cfg.enabled ? 0 : e.source === 'scenario' && e.cfg.enabled ? 1 : e.source === 'preset' && e.cfg.enabled ? 2 : e.source === 'override' && e.cfg.enabled ? 3 : e.source === 'override' ? 4 : 5); }
 
 // ---------- Card Content & Macros ----------
 
-function readRawField(char, key) {
-    if (!char) return ''; const d = char.data || {};
-    switch (key) {
-        case 'name': return String(d.name ?? char.name ?? ''); case 'description': return String(d.description ?? char.description ?? '');
-        case 'personality': return String(d.personality ?? char.personality ?? ''); case 'scenario': return String(d.scenario ?? char.scenario ?? '');
-        case 'first_mes': return String(d.first_mes ?? char.first_mes ?? ''); case 'mes_example': return String(d.mes_example ?? char.mes_example ?? '');
-        case 'creator_notes': return String(d.creator_notes ?? char.creatorcomment ?? ''); case 'system_prompt': return String(d.system_prompt ?? '');
+function readRawField(c, k) {
+    if (!c) return ''; const d = c.data || {};
+    switch (k) {
+        case 'name': return String(d.name ?? c.name ?? ''); case 'description': return String(d.description ?? c.description ?? '');
+        case 'personality': return String(d.personality ?? c.personality ?? ''); case 'scenario': return String(d.scenario ?? c.scenario ?? '');
+        case 'first_mes': return String(d.first_mes ?? c.first_mes ?? ''); case 'mes_example': return String(d.mes_example ?? c.mes_example ?? '');
+        case 'creator_notes': return String(d.creator_notes ?? c.creatorcomment ?? ''); case 'system_prompt': return String(d.system_prompt ?? '');
         case 'post_history_instructions': return String(d.post_history_instructions ?? '');
-        case 'tags': { const t = d.tags ?? char.tags; return Array.isArray(t) ? t.join(', ') : String(t ?? ''); }
+        case 'tags': { const t = d.tags ?? c.tags; return Array.isArray(t) ? t.join(', ') : String(t ?? ''); }
         default: return '';
     }
 }
@@ -584,31 +423,18 @@ function findCharacter(chars, q) {
     const hit = getCharByAvatarMap().get(q) || chars.find(c => readRawField(c, 'name') === q) || chars.find(c => readRawField(c, 'name').toLowerCase() === ql) || chars.find(c => String(c?.avatar ?? '').toLowerCase() === ql) || chars.find(c => strip(c?.avatar) === strip(q)) || null;
     return hit ? getFullCharObject(hit.avatar) : null;
 }
-function formatComboFields(char, rawKeys) {
-    const keys = normalizeComboArray(rawKeys); if (!keys.length) return '';
-    if (keys.length === 1) return readRawField(char, keys[0]);
-    const parts = [];
-    for (const k of keys) { const m = COMBO_FIELDS.find(f => f.key === k), v = readRawField(char, k).trim(); if (v && m) parts.push((k === 'name' || k === 'tags') ? `${m.heading}: ${v}` : `${m.heading}:\n${v}`); }
-    return parts.join('\n\n');
+function formatComboFields(c, rk) { const keys = normalizeComboArray(rk); if (!keys.length) return ''; if (keys.length === 1) return readRawField(c, keys[0]); const p = []; for (const k of keys) { const m = COMBO_FIELDS.find(f => f.key === k), v = readRawField(c, k).trim(); if (v && m) p.push((k === 'name' || k === 'tags') ? `${m.heading}: ${v}` : `${m.heading}:\n${v}`); } return p.join('\n\n'); }
+function resolveCardContent(c, rf, ctx, s, cc = null) {
+    const rs = String(rf ?? s.defaultField).trim(), lo = rs.toLowerCase(), cn = readRawField(c, 'name') || String(c.avatar ?? '');
+    const wrap = t => { let o = t; if (s.replaceCharMacro && cn) o = o.replace(/\{\{char\}\}/gi, cn); if (s.replaceUserMacro) o = o.replace(/\{\{user\}\}/gi, String(ctx.name1 ?? 'User')); return o; };
+    const sv = lo.startsWith('combo:') ? s.customCombos.find(x => x.id === rs.slice(6)) : s.customCombos.find(x => String(x.name ?? '').trim().toLowerCase() === lo);
+    if (lo.startsWith('combo:') && !sv) return wrap(readRawField(c, 'description'));
+    if (sv) { const gk = `${c.avatar || cn}::c::${sv.id}`; if (activeStack.has(gk)) return ''; activeStack.add(gk); try { return wrap(formatComboFields(c, sv.fields)); } finally { activeStack.delete(gk); } }
+    if (lo.includes('+')) { const ik = lo.split('+').map(x => FIELD_ALIASES[x.trim()]).filter(Boolean); if (!ik.length) return null; const gk = `${c.avatar || cn}::${ik.join('+')}`; if (activeStack.has(gk)) return ''; activeStack.add(gk); try { return wrap(formatComboFields(c, ik)); } finally { activeStack.delete(gk); } }
+    const fk = FIELD_ALIASES[lo]; if (!fk) return null; const gk = `${c.avatar || cn}::${fk}`; if (activeStack.has(gk)) return ''; activeStack.add(gk);
+    try { return wrap(fk === 'custom_combo' ? formatComboFields(c, cc || s.defaultMacroCombo) : fk === 'description_personality' ? formatComboFields(c, ['description', 'personality']) : fk === 'all' ? formatComboFields(c, ['name', 'description', 'personality', 'scenario']) : readRawField(c, fk)); } finally { activeStack.delete(gk); }
 }
-function resolveCardContent(char, rawField, ctx, settings, customCombo = null) {
-    const rawStr = String(rawField ?? settings.defaultField).trim(), lower = rawStr.toLowerCase(), charName = readRawField(char, 'name') || String(char.avatar ?? '');
-    const wrap = txt => { let o = txt; if (settings.replaceCharMacro && charName) o = o.replace(/\{\{char\}\}/gi, charName); if (settings.replaceUserMacro) o = o.replace(/\{\{user\}\}/gi, String(ctx.name1 ?? 'User')); return o; };
-    const saved = lower.startsWith('combo:') ? settings.customCombos.find(c => c.id === rawStr.slice(6)) : settings.customCombos.find(c => String(c.name ?? '').trim().toLowerCase() === lower);
-    if (lower.startsWith('combo:') && !saved) return wrap(readRawField(char, 'description'));
-    if (saved) { const gk = `${char.avatar || charName}::c::${saved.id}`; if (activeStack.has(gk)) return ''; activeStack.add(gk); try { return wrap(formatComboFields(char, saved.fields)); } finally { activeStack.delete(gk); } }
-    if (lower.includes('+')) { const ik = lower.split('+').map(s => FIELD_ALIASES[s.trim()]).filter(Boolean); if (!ik.length) return null; const gk = `${char.avatar || charName}::${ik.join('+')}`; if (activeStack.has(gk)) return ''; activeStack.add(gk); try { return wrap(formatComboFields(char, ik)); } finally { activeStack.delete(gk); } }
-    const fk = FIELD_ALIASES[lower]; if (!fk) return null;
-    const gk = `${char.avatar || charName}::${fk}`; if (activeStack.has(gk)) return ''; activeStack.add(gk);
-    try { return wrap(fk === 'custom_combo' ? formatComboFields(char, customCombo || settings.defaultMacroCombo) : fk === 'description_personality' ? formatComboFields(char, ['description', 'personality']) : fk === 'all' ? formatComboFields(char, ['name', 'description', 'personality', 'scenario']) : readRawField(char, fk)); } finally { activeStack.delete(gk); }
-}
-function resolveCardMacro(name, field) {
-    const ctx = globalThis.SillyTavern?.getContext?.(), s = getSettings(), q = String(name ?? '').trim();
-    if (!ctx || !s.enabled || !q) return '';
-    const ch = findCharacter(ctx.characters, q); if (!ch) return s.missingMode === 'placeholder' ? `[Missing card: ${q}]` : '';
-    const o = resolveCardContent(ch, field, ctx, s, s.defaultMacroCombo);
-    return o === null ? (s.missingMode === 'placeholder' ? `[Unknown field: ${field}]` : '') : o;
-}
+function resolveCardMacro(name, field) { const ctx = globalThis.SillyTavern?.getContext?.(), s = getSettings(), q = String(name ?? '').trim(); if (!ctx || !s.enabled || !q) return ''; const c = findCharacter(ctx.characters, q); if (!c) return s.missingMode === 'placeholder' ? `[Missing card: ${q}]` : ''; const o = resolveCardContent(c, field, ctx, s, s.defaultMacroCombo); return o === null ? (s.missingMode === 'placeholder' ? `[Unknown field: ${field}]` : '') : o; }
 function registerCardMacros() {
     if (macrosRegistered) return; const m = globalThis.SillyTavern?.getContext?.()?.macros; if (!m?.register) return;
     const cat = m.category?.CHARACTER ?? m.category?.UTILITY;
@@ -617,7 +443,7 @@ function registerCardMacros() {
     macrosRegistered = true;
 }
 
-// ---------- World Info Injection + Activated Guard ----------
+// ---------- World Info Injection ----------
 
 function buildVirtualLoreEntries(stActive) {
     const ctx = globalThis.SillyTavern?.getContext?.(), s = getSettings(); if (!ctx || !s.enabled) return [];
@@ -628,9 +454,7 @@ function buildVirtualLoreEntries(stActive) {
         const pP = Number.parseInt(cfg.trigger, 10), pO = Number.parseInt(cfg.order, 10), pD = Number.parseInt(cfg.depth, 10);
         const prob = Number.isFinite(pP) ? Math.min(100, Math.max(0, pP)) : 100, ord = Number.isFinite(pO) ? Math.max(0, pO) : 100, dep = Number.isFinite(pD) ? Math.max(0, pD) : 4;
         if (it.kind === 'char') {
-            const ud = !cfg.field || cfg.field === 'default';
-            const fk = ud ? (s.defaultPlacement?.field || s.defaultField) : cfg.field;
-            const cb = ud ? (s.defaultPlacement?.customCombo || s.defaultMacroCombo) : (cfg.customCombo || s.defaultPlacement?.customCombo);
+            const ud = !cfg.field || cfg.field === 'default', fk = ud ? (s.defaultPlacement?.field || s.defaultField) : cfg.field, cb = ud ? (s.defaultPlacement?.customCombo || s.defaultMacroCombo) : (cfg.customCombo || s.defaultPlacement?.customCombo);
             const content = resolveCardContent(it.char, fk, ctx, s, cb); if (!content || !content.trim()) continue;
             const uid = hashStringToUid(it.avatar);
             entries.push({ uid, key: keys, keysecondary: [], comment: `[Character Recaller:${source}] ${name}`, content, constant: !kw, vectorized: false, selective: false, selectiveLogic: 0, addMemo: true, order: ord, position: ps.position, disable: false, ignoreBudget: false, excludeRecursion: false, preventRecursion: false, delayUntilRecursion: false, probability: prob, useProbability: true, depth: dep, role: ps.role, group: '', groupOverride: false, groupWeight: 100, scanDepth: null, caseSensitive: null, matchWholeWords: null, useGroupScoring: null, automationId: '', sticky: 0, cooldown: 0, delay: 0, displayIndex: uid, world: '', _crVirtual: true, _crStripActivated: true });
@@ -644,8 +468,7 @@ function buildVirtualLoreEntries(stActive) {
 }
 function installActivatedEntriesGuard() {
     const ctx = globalThis.SillyTavern?.getContext?.(), evt = ctx?.event_types?.WORLD_INFO_ACTIVATED, evObj = ctx?.eventSource?.events;
-    if (!ctx?.eventSource || !evt || !evObj) return;
-    if (!evObj[evt]) evObj[evt] = [];
+    if (!ctx?.eventSource || !evt || !evObj) return; if (!evObj[evt]) evObj[evt] = [];
     const list = evObj[evt], ex = list.find(fn => fn?._crGuard);
     if (ex) { if (list[0] !== ex) { list.splice(list.indexOf(ex), 1); list.unshift(ex); } return; }
     const guard = arr => { if (Array.isArray(arr)) for (let i = arr.length - 1; i >= 0; i--) if (arr[i]?._crStripActivated) arr.splice(i, 1); };
@@ -653,84 +476,58 @@ function installActivatedEntriesGuard() {
 }
 function registerWorldInfoHook() {
     if (wiHookRegistered) return; const ctx = globalThis.SillyTavern?.getContext?.(), evt = ctx?.event_types?.WORLDINFO_ENTRIES_LOADED; if (!ctx?.eventSource || !evt) return;
-    ctx.eventSource.on(evt, async (data) => {
-        if (!data || typeof data !== 'object') return;
-        if (!Array.isArray(data.chatLore)) data.chatLore = [];
+    ctx.eventSource.on(evt, async data => {
+        if (!data || typeof data !== 'object') return; if (!Array.isArray(data.chatLore)) data.chatLore = [];
         for (let i = data.chatLore.length - 1; i >= 0; i--) if (data.chatLore[i]?._crVirtual) data.chatLore.splice(i, 1);
-        const s = getSettings();
-        await Promise.all([s.pinnedLorebooks.length ? ensureLorebooksCached(s.pinnedLorebooks) : null, ensureActiveCharsPrefetched()]);
-        const stActive = new Set();
-        for (const arr of [data.globalLore, data.characterLore, data.chatLore, data.personaLore]) if (Array.isArray(arr)) for (const e of arr) if (e && !e._crVirtual && !e.disable && e.world && e.uid !== undefined) stActive.add(makeLoreKey(e.world, e.uid));
-        lastActiveSTEntries = stActive; installActivatedEntriesGuard();
-        const ve = buildVirtualLoreEntries(stActive); if (ve.length) data.chatLore.push(...ve);
+        const s = getSettings(); await Promise.all([s.pinnedLorebooks.length ? ensureLorebooksCached(s.pinnedLorebooks) : null, ensureActiveCharsPrefetched()]);
+        const stA = new Set(); for (const arr of [data.globalLore, data.characterLore, data.chatLore, data.personaLore]) if (Array.isArray(arr)) for (const e of arr) if (e && !e._crVirtual && !e.disable && e.world && e.uid !== undefined) stA.add(makeLoreKey(e.world, e.uid));
+        lastActiveSTEntries = stA; installActivatedEntriesGuard(); const ve = buildVirtualLoreEntries(stA); if (ve.length) data.chatLore.push(...ve);
     });
     if (ctx.event_types?.WORLDINFO_UPDATED) ctx.eventSource.on(ctx.event_types.WORLDINFO_UPDATED, b => { if (b) loreBookCache.delete(b); else loreBookCache.clear(); if ($('#cr_floating_panel').hasClass('cr-open') && uiState.tab.startsWith('lore:')) fetchLorebook(uiState.tab.slice(5), true).then(() => renderRecallerPanel()); });
     if (ctx.event_types?.CHARACTER_EDITED) ctx.eventSource.on(ctx.event_types.CHARACTER_EDITED, () => { tokenCache.clear(); lazyCharCache.clear(); });
     wiHookRegistered = true;
 }
 
-// ---------- Read / Write / UI Helpers ----------
+// ---------- Item Read/Write ----------
 
 function isLoreTab() { return String(uiState.tab).startsWith('lore:'); }
 function getTabLoreBookName() { return isLoreTab() ? String(uiState.tab).slice(5) : null; }
 function getTargetScopeForEdits() { return (uiState.tab === 'chat' || uiState.tab === 'scenario' || uiState.tab === 'presets') ? uiState.tab : (uiState.loreScope === 'scenario' ? 'scenario' : 'chat'); }
-
 function getDisplayItem(kind, key) {
-    if (kind === 'lore') {
-        const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null;
-        if (getTargetScopeForEdits() === 'chat') return resolveEffectiveLoreEntry(key, raw);
-        const st = getCurrentScenarioAvatar() ? getSettings().scenarioLore?.[getCurrentScenarioAvatar()]?.[key] : null, bc = loreRawToConfig(raw, false);
-        return st?.enabled ? { cfg: { ...bc, ...st }, source: 'scenario', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false } : { cfg: bc, source: 'none', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false };
-    }
+    if (kind === 'lore') { const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null; if (getTargetScopeForEdits() === 'chat') return resolveEffectiveLoreEntry(key, raw); const st = getCurrentScenarioAvatar() ? getSettings().scenarioLore?.[getCurrentScenarioAvatar()]?.[key] : null, bc = loreRawToConfig(raw, false); return st?.enabled ? { cfg: { ...bc, ...st }, source: 'scenario', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false } : { cfg: bc, source: 'none', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false }; }
     if (uiState.tab === 'chat') return resolveEffectiveChatEntry(key);
     if (uiState.tab === 'scenario') { const st = getCurrentScenarioAvatar() ? getSettings().scenarios?.[getCurrentScenarioAvatar()]?.[key] : null; return st?.enabled ? { cfg: { ...defaultEntryConfig(), ...st }, source: 'scenario', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false } : { cfg: defaultEntryConfig(), source: 'none', sourceColor: null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false }; }
     const p = getSettings().presets.find(x => x.id === uiState.editingPresetId), st = p?.entries?.[key];
     return st?.enabled ? { cfg: { ...defaultEntryConfig(), ...st }, source: 'preset', sourceColor: getPresetColor(p), presetName: p.name, baseSources: [], hasChatOverride: false, hasBase: false } : { cfg: defaultEntryConfig(), source: 'none', sourceColor: p ? getPresetColor(p) : null, presetName: null, baseSources: [], hasChatOverride: false, hasBase: false };
 }
-
-function getWriteMap(kind, scope, create = false) {
-    const s = getSettings(); if (scope === 'presets') return (uiState.editingPresetId && kind === 'char') ? (s.presets.find(x => x.id === uiState.editingPresetId)?.entries || null) : null;
-    const sn = kind === 'lore' ? (scope === 'chat' ? 'chatLore' : 'scenarioLore') : (scope === 'chat' ? 'chats' : 'scenarios');
-    const k = scope === 'chat' ? getCurrentChatKey() : getCurrentScenarioAvatar(); if (!k) return null;
-    if (!s[sn][k] && create) s[sn][k] = {}; return s[sn][k] || null;
-}
-function cleanupWriteMap(kind, scope) {
-    if (scope === 'presets') return; const s = getSettings(), sn = kind === 'lore' ? (scope === 'chat' ? 'chatLore' : 'scenarioLore') : (scope === 'chat' ? 'chats' : 'scenarios');
-    const k = scope === 'chat' ? getCurrentChatKey() : getCurrentScenarioAvatar(); if (k && s[sn][k] && !Object.keys(s[sn][k]).length) delete s[sn][k];
-}
-function writeDisplayItem(kind, key, updater) {
+function getWriteMap(kind, sc, cr = false) { const s = getSettings(); if (sc === 'presets') return (uiState.editingPresetId && kind === 'char') ? (s.presets.find(x => x.id === uiState.editingPresetId)?.entries || null) : null; const sn = kind === 'lore' ? (sc === 'chat' ? 'chatLore' : 'scenarioLore') : (sc === 'chat' ? 'chats' : 'scenarios'), k = sc === 'chat' ? getCurrentChatKey() : getCurrentScenarioAvatar(); if (!k) return null; if (!s[sn][k] && cr) s[sn][k] = {}; return s[sn][k] || null; }
+function cleanupWriteMap(kind, sc) { if (sc === 'presets') return; const s = getSettings(), sn = kind === 'lore' ? (sc === 'chat' ? 'chatLore' : 'scenarioLore') : (sc === 'chat' ? 'chats' : 'scenarios'), k = sc === 'chat' ? getCurrentChatKey() : getCurrentScenarioAvatar(); if (k && s[sn][k] && !Object.keys(s[sn][k]).length) delete s[sn][k]; }
+function writeDisplayItem(kind, key, upd) {
     const sc = getTargetScopeForEdits(), m = getWriteMap(kind, sc, true); if (!m) return getDisplayItem(kind, key);
     if (!m[key]) { const b = getDisplayItem(kind, key).cfg; m[key] = { ...b, customCombo: [...(b.customCombo || DEFAULT_COMBO)] }; }
-    updater(m[key]);
-    if (kind === 'lore') {
-        const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null;
-        if (m[key].enabled && raw && isLoreEntryActiveInST(p.bookName, p.uid, raw, sc)) { delete m[key]; cleanupWriteMap('lore', sc); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); showAlreadyActiveInSTWarning(getLoreEntryTitle(raw)); return getDisplayItem('lore', key); }
-        if (sc === 'chat') { const sr = getCurrentScenarioAvatar() ? getSettings().scenarioLore?.[getCurrentScenarioAvatar()]?.[key] : null; const top = sr?.enabled ? { ...loreRawToConfig(raw, false), ...sr } : null; if ((top && configsEqual(m[key], top, true)) || (!top && !m[key].enabled)) { delete m[key]; cleanupWriteMap('lore', 'chat'); } }
-        else if (!m[key].enabled) { delete m[key]; cleanupWriteMap('lore', 'scenario'); }
-    } else if (sc === 'chat') { const top = collectBaseSources(key)[0] || null; if ((top && configsEqual(m[key], top.cfg)) || (!top && !m[key].enabled)) { delete m[key]; cleanupWriteMap('char', 'chat'); } }
+    upd(m[key]);
+    if (kind === 'lore') { const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null; if (m[key].enabled && raw && isLoreEntryActiveInST(p.bookName, p.uid, raw, sc)) { delete m[key]; cleanupWriteMap('lore', sc); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); showAlreadyActiveInSTWarning(getLoreEntryTitle(raw)); return getDisplayItem('lore', key); } if (sc === 'chat') { const sr = getCurrentScenarioAvatar() ? getSettings().scenarioLore?.[getCurrentScenarioAvatar()]?.[key] : null, top = sr?.enabled ? { ...loreRawToConfig(raw, false), ...sr } : null; if ((top && configsEqual(m[key], top, true)) || (!top && !m[key].enabled)) { delete m[key]; cleanupWriteMap('lore', 'chat'); } } else if (!m[key].enabled) { delete m[key]; cleanupWriteMap('lore', 'scenario'); } }
+    else if (sc === 'chat') { const top = collectBaseSources(key)[0] || null; if ((top && configsEqual(m[key], top.cfg)) || (!top && !m[key].enabled)) { delete m[key]; cleanupWriteMap('char', 'chat'); } }
     else if (!m[key].enabled) { delete m[key]; if (sc === 'scenario') cleanupWriteMap('char', 'scenario'); }
     SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); return getDisplayItem(kind, key);
 }
-function resetItemOverride(kind, key) {
-    if (getTargetScopeForEdits() !== 'chat') return getDisplayItem(kind, key);
-    const m = getWriteMap(kind, 'chat', false); if (!m || !Object.prototype.hasOwnProperty.call(m, key)) return getDisplayItem(kind, key);
-    delete m[key]; cleanupWriteMap(kind, 'chat'); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); return getDisplayItem(kind, key);
-}
+function resetItemOverride(kind, key) { if (getTargetScopeForEdits() !== 'chat') return getDisplayItem(kind, key); const m = getWriteMap(kind, 'chat', false); if (!m || !Object.prototype.hasOwnProperty.call(m, key)) return getDisplayItem(kind, key); delete m[key]; cleanupWriteMap(kind, 'chat'); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); return getDisplayItem(kind, key); }
 
 function buildFieldSelectHtml(sel, incDef = true) {
-    const saved = (getSettings().customCombos || []).map(c => ({ value: `combo:${c.id}`, label: c.name }));
+    const sv = (getSettings().customCombos || []).map(c => ({ value: `combo:${c.id}`, label: c.name }));
     const b = (incDef ? BASE_FIELD_OPTIONS : BASE_FIELD_OPTIONS.filter(o => o.value !== 'default')).map(o => `<option value="${escapeHtml(o.value)}"${sel === o.value ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('');
-    const sv = saved.length ? `<optgroup label="Saved Combos">${saved.map(o => `<option value="${escapeHtml(o.value)}"${sel === o.value ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</optgroup>` : '';
-    return `${b}${sv}<option value="custom_combo"${sel === 'custom_combo' ? ' selected' : ''}>Custom</option>`;
+    return `${b}${sv.length ? `<optgroup label="Saved Combos">${sv.map(o => `<option value="${escapeHtml(o.value)}"${sel === o.value ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</optgroup>` : ''}<option value="custom_combo"${sel === 'custom_combo' ? ' selected' : ''}>Custom</option>`;
 }
 function canResetItem(e) { return getTargetScopeForEdits() === 'chat' && e.hasChatOverride && e.hasBase; }
+
+// Clear full-word source badges (Chat, Scenario, Preset, Overwritten)
 function buildSourceTagHtml(e, cur, lore) {
     const p = [];
     if (getTargetScopeForEdits() === 'chat') {
         if (e.source === 'chat' && e.cfg.enabled) p.push('<span class="cr-source-tag is-chat">Chat</span>');
         else if (e.source === 'scenario') p.push('<span class="cr-source-tag is-scenario">Scenario</span>');
         else if (e.source === 'preset') p.push(`<span class="cr-source-tag is-preset">${escapeHtml(e.presetName ? `Preset: ${e.presetName}` : 'Preset')}</span>`);
-        else if (e.source === 'override') p.push('<span class="cr-source-tag is-override">Override</span>');
+        else if (e.source === 'override') p.push('<span class="cr-source-tag is-override">Overwritten</span>');
     }
     if (lore) p.push('<span class="cr-source-tag">Lore</span>'); if (cur) p.push('<span class="cr-source-tag">Current</span>'); return p.join('');
 }
@@ -738,12 +535,17 @@ function buildOverridingSourcesHtml(e) {
     if (getTargetScopeForEdits() !== 'chat' || e.source !== 'override' || !e.baseSources?.length) return '';
     return `<div class="cr-overriding-box"><span class="cr-overriding-label">Overriding:</span>${e.baseSources.map((s, i) => `<span class="cr-ovr-src-pill" style="--cr-pill-color:${escapeHtml(s.color)};" title="${i === 0 ? 'Reset reverts to this source' : 'Also includes this item'}">${escapeHtml(s.label)}</span>`).join('')}</div>`;
 }
+function buildPosChipHtml(cfg) {
+    const pos = POSITION_OPTIONS.find(p => p.value === cfg.position)?.label || '';
+    const isKw = cfg.strategy === 'keyword';
+    return `<span class="cr-gallery-chip ${isKw ? 'is-key' : 'is-const'}">${isKw ? '🟢' : '🔵'} ${escapeHtml(pos)}</span>`;
+}
 function buildComboPillsHtml(sel, attr = 'data-combo-field') { const act = new Set(normalizeComboArray(sel)); return COMBO_FIELDS.map(f => `<button type="button" class="cr-combo-pill${act.has(f.key) ? ' cr-active' : ''}" ${attr}="${escapeHtml(f.key)}">${escapeHtml(f.short)}</button>`).join(''); }
 function buildControlsHtml(cfg, kind = 'char') {
     const isD = cfg.position.startsWith('at_depth_'), isKw = cfg.strategy === 'keyword', isCb = kind === 'char' && cfg.field === 'custom_combo';
     const posOpts = POSITION_OPTIONS.map(o => `<option value="${o.value}"${cfg.position === o.value ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('');
-    const fBlock = kind === 'char' ? `<div class="cr-ctrl"><label>Field</label><select class="cr-autosize" data-prop="field">${buildFieldSelectHtml(cfg.field, true)}</select></div><div class="cr-combo-tray cr-ctrl-combo${isCb ? '' : ' cr-hidden'}"><span class="cr-combo-tray-label">Fields:</span>${buildComboPillsHtml(cfg.customCombo || getSettings().defaultPlacement?.customCombo || DEFAULT_COMBO)}</div>` : '';
-    return `<div class="cr-controls"><div class="cr-ctrl"><label>Strategy</label><select class="cr-autosize" data-prop="strategy"><option value="constant"${cfg.strategy === 'constant' ? ' selected' : ''}>🔵 Constant</option><option value="keyword"${cfg.strategy === 'keyword' ? ' selected' : ''}>🟢 Keyword</option></select></div><div class="cr-ctrl"><label>Position</label><select class="cr-autosize" data-prop="position">${posOpts}</select></div><div class="cr-ctrl cr-ctrl-depth${isD ? '' : ' cr-hidden'}"><label>Depth</label><input type="number" min="0" max="1000" data-prop="depth" value="${escapeHtml(cfg.depth)}" /></div><div class="cr-ctrl"><label>Order</label><input class="cr-num-wide" type="number" min="0" step="1" data-prop="order" value="${escapeHtml(cfg.order)}" /></div><div class="cr-ctrl"><label>Trigger %</label><input type="number" min="0" max="100" step="1" data-prop="trigger" value="${escapeHtml(cfg.trigger)}" /></div>${fBlock}<div class="cr-ctrl cr-ctrl-keywords${isKw ? '' : ' cr-hidden'}"><label>Keywords (comma-separated, empty = won't trigger)</label><input type="text" data-prop="keywords" placeholder="e.g., FBI, Fallen Angel" value="${escapeHtml(cfg.keywords)}" /></div></div>`;
+    const fb = kind === 'char' ? `<div class="cr-ctrl"><label>Field</label><select class="cr-autosize" data-prop="field">${buildFieldSelectHtml(cfg.field, true)}</select></div><div class="cr-combo-tray cr-ctrl-combo${isCb ? '' : ' cr-hidden'}"><span class="cr-combo-tray-label">Fields:</span>${buildComboPillsHtml(cfg.customCombo || getSettings().defaultPlacement?.customCombo || DEFAULT_COMBO)}</div>` : '';
+    return `<div class="cr-controls"><div class="cr-ctrl"><label>Strategy</label><select class="cr-autosize" data-prop="strategy"><option value="constant"${cfg.strategy === 'constant' ? ' selected' : ''}>🔵 Constant</option><option value="keyword"${cfg.strategy === 'keyword' ? ' selected' : ''}>🟢 Keyword</option></select></div><div class="cr-ctrl"><label>Position</label><select class="cr-autosize" data-prop="position">${posOpts}</select></div><div class="cr-ctrl cr-ctrl-depth${isD ? '' : ' cr-hidden'}"><label>Depth</label><input type="number" min="0" max="1000" data-prop="depth" value="${escapeHtml(cfg.depth)}" /></div><div class="cr-ctrl"><label>Order</label><input class="cr-num-wide" type="number" min="0" step="1" data-prop="order" value="${escapeHtml(cfg.order)}" /></div><div class="cr-ctrl"><label>Trigger %</label><input type="number" min="0" max="100" step="1" data-prop="trigger" value="${escapeHtml(cfg.trigger)}" /></div>${fb}<div class="cr-ctrl cr-ctrl-keywords${isKw ? '' : ' cr-hidden'}"><label>Keywords (comma-separated, empty = won't trigger)</label><input type="text" data-prop="keywords" placeholder="e.g., FBI, Fallen Angel" value="${escapeHtml(cfg.keywords)}" /></div></div>`;
 }
 
 // ---------- Modals & Popovers ----------
@@ -760,28 +562,19 @@ function openInlineDialog({ title, message = '', inputValue = null, placeholder 
     $d.find('#cr_dlg_title').text(title); $d.find('#cr_dlg_msg').text(message).toggleClass('cr-hidden', !message); $d.find('#cr_dlg_extra').html(extraHtml);
     const $in = $d.find('#cr_dlg_input'); if (inputValue !== null) $in.removeClass('cr-hidden').attr('placeholder', placeholder).val(inputValue); else $in.addClass('cr-hidden');
     $d.find('#cr_dlg_ok').text(confirmLabel).toggleClass('cr-danger-solid-btn', Boolean(danger)).toggleClass('cr-accent-btn', !danger);
-    $d.addClass('cr-open'); applyTheme();
-    setTimeout(() => { if (inputValue !== null) { $in[0].focus(); $in[0].select(); } else $d.find('#cr_dlg_ok')[0].focus(); }, 10);
+    $d.addClass('cr-open'); applyTheme(); setTimeout(() => { if (inputValue !== null) { $in[0].focus(); $in[0].select(); } else $d.find('#cr_dlg_ok')[0].focus(); }, 10);
 }
-function doubleConfirmDialog({ title, firstMessage, secondMessage, confirmLabel = 'Yes, Clear', onConfirmed }) {
-    openInlineDialog({ title, message: firstMessage, confirmLabel: 'Continue', danger: true, onConfirm: () => openInlineDialog({ title: 'Final Confirmation', message: secondMessage, confirmLabel, danger: true, onConfirm: onConfirmed }) });
-}
-function compressImageFile(file, maxDim = 640) {
-    return new Promise((res, rej) => {
-        const rd = new FileReader(); rd.onerror = () => rej(new Error('Failed to read file'));
-        rd.onload = () => { const img = new Image(); img.onerror = () => rej(new Error('Invalid image')); img.onload = () => { let w = img.width, h = img.height; if (w > maxDim || h > maxDim) { const s = maxDim / Math.max(w, h); w = Math.round(w * s); h = Math.round(h * s); } const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); res(c.toDataURL('image/jpeg', 0.84)); }; img.src = String(rd.result); };
-        rd.readAsDataURL(file);
-    });
-}
+function doubleConfirmDialog({ title, firstMessage, secondMessage, confirmLabel = 'Yes, Clear', onConfirmed }) { openInlineDialog({ title, message: firstMessage, confirmLabel: 'Continue', danger: true, onConfirm: () => openInlineDialog({ title: 'Final Confirmation', message: secondMessage, confirmLabel, danger: true, onConfirm: onConfirmed }) }); }
+function compressImageFile(file, maxDim = 640) { return new Promise((res, rej) => { const rd = new FileReader(); rd.onerror = () => rej(new Error('Failed to read file')); rd.onload = () => { const img = new Image(); img.onerror = () => rej(new Error('Invalid image')); img.onload = () => { let w = img.width, h = img.height; if (w > maxDim || h > maxDim) { const s = maxDim / Math.max(w, h); w = Math.round(w * s); h = Math.round(h * s); } const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); res(c.toDataURL('image/jpeg', 0.84)); }; img.src = String(rd.result); }; rd.readAsDataURL(file); }); }
 function openLoreIconEditor(book) {
-    openInlineDialog({ title: `Icon for "${book}"`, message: 'Enter any emoji/symbol or pick one:', inputValue: getLorebookIcon(book), placeholder: DEFAULT_LORE_ICON, confirmLabel: 'Save', extraHtml: `<div class="cr-emoji-quick-row">${QUICK_EMOJIS.map(em => `<button type="button" class="cr-emoji-btn" data-pick-emoji="${em}">${em}</button>`).join('')}</div>`, onConfirm: v => { const s = getSettings(), i = String(v ?? '').trim(); if (!i || i === DEFAULT_LORE_ICON) delete s.loreIcons[book]; else s.loreIcons[book] = i; SillyTavern.getContext().saveSettingsDebounced(); renderRecallerPanel(); } });
+    openInlineDialog({ title: `Icon for "${book}"`, message: 'Enter any emoji/symbol for the tab (entries stay clean):', inputValue: getLorebookIcon(book), placeholder: DEFAULT_LORE_ICON, confirmLabel: 'Save', extraHtml: `<div class="cr-emoji-quick-row">${QUICK_EMOJIS.map(em => `<button type="button" class="cr-emoji-btn" data-pick-emoji="${em}">${em}</button>`).join('')}</div>`, onConfirm: v => { const s = getSettings(), i = String(v ?? '').trim(); if (!i || i === DEFAULT_LORE_ICON) delete s.loreIcons[book]; else s.loreIcons[book] = i; SillyTavern.getContext().saveSettingsDebounced(); renderRecallerPanel(); } });
     $('#cr_dlg_extra').off('click', '[data-pick-emoji]').on('click', '[data-pick-emoji]', function () { $('#cr_dlg_input').val(String($(this).attr('data-pick-emoji'))); });
 }
 function openLorePickerModal() {
     closeCardPopover(); closeMacrosModal(); closePresetEditorModal(); closeInlineDialog();
     const books = getAvailableLorebooks(), s = getSettings(), $m = $('#cr_lore_picker_modal');
     const rList = (q = '') => { const ql = q.trim().toLowerCase(), sh = books.filter(b => !ql || b.toLowerCase().includes(ql)); $('#cr_lp_list').html(!sh.length ? '<div style="text-align:center;padding:20px;color:var(--cr-muted);">No lorebooks found.</div>' : sh.map(b => { const pin = s.pinnedLorebooks.includes(b); return `<div class="cr-lore-picker-row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(getLorebookIcon(b))} ${escapeHtml(b)}</span><button type="button" class="${pin ? 'cr-pill-btn cr-active' : 'cr-accent-btn'}" data-pick-lore="${escapeHtml(b)}">${pin ? 'Pinned ✓' : '+ Add Tab'}</button></div>`; }).join('')); };
-    $m.html(`<div class="cr-header" style="cursor:default;"><div class="cr-title-wrap"><i class="fa-solid fa-book-open cr-title-icon"></i><span class="cr-title">Add Lorebook Tab</span></div><button type="button" id="cr_lp_close" class="cr-icon-btn cr-close-btn">✕</button></div><div class="cr-modal-body"><input id="cr_lp_search" class="cr-search" type="search" placeholder="Search lorebooks..." /><div id="cr_lp_list" style="display:flex;flex-direction:column;gap:6px;max-height:48vh;overflow-y:auto;"></div><div style="font-size:0.8em;color:var(--cr-muted);">Read-only to Lorebook files. Removing a tab clears its saved selections in Character Recaller.</div></div>`).addClass('cr-open');
+    $m.html(`<div class="cr-header" style="cursor:default;"><div class="cr-title-wrap"><i class="fa-solid fa-book-open cr-title-icon"></i><span class="cr-title">Add Lorebook Tab</span></div><button type="button" id="cr_lp_close" class="cr-icon-btn cr-close-btn">✕</button></div><div class="cr-modal-body"><input id="cr_lp_search" class="cr-search" type="search" placeholder="Search lorebooks..." /><div id="cr_lp_list" style="display:flex;flex-direction:column;gap:6px;max-height:48vh;overflow-y:auto;"></div><div style="font-size:0.8em;color:var(--cr-muted);">Read-only to Lorebook files. Removing a tab clears its saved selections here.</div></div>`).addClass('cr-open');
     applyTheme(); rList(''); setTimeout(() => $('#cr_lp_search')[0]?.focus(), 10);
     $('#cr_lp_close').on('click', closeLorePickerModal);
     $('#cr_lp_search').on('input', function () { rList(String($(this).val() ?? '')); });
@@ -793,32 +586,63 @@ function openLorePickerModal() {
 }
 function renderPresetEditorDescSection(desc) {
     const $w = $('#cr_pe_desc_wrap'); if (!$w.length) return;
-    if (uiState.editorDescMode === 'edit') { $w.html(`<textarea id="cr_pe_desc_input" class="cr-md-textarea" placeholder="Write a description (Markdown supported)..."></textarea>`); $('#cr_pe_desc_input').val(desc); $('#cr_pe_desc_toggle').text('Preview'); }
+    if (uiState.editorDescMode === 'edit') { $w.html(`<textarea id="cr_pe_desc_input" class="cr-md-textarea" placeholder="Supports **bold**, *italic*, \`inline code\`, \`\`\`code blocks\`\`\`, > quotes, - lists, # headings..."></textarea>`); $('#cr_pe_desc_input').val(desc); $('#cr_pe_desc_toggle').text('Preview'); }
     else { $w.html(`<div class="cr-md-box cr-md">${renderSafeMarkdown(desc) || '<span style="opacity:0.5;">No description. Click Edit to add one.</span>'}</div>`); $('#cr_pe_desc_toggle').text('Edit'); }
 }
+
 function openPresetEditorModal(pid) {
-    const p = getSettings().presets.find(x => x.id === pid); if (!p) return;
+    const s = getSettings(), p = s.presets.find(x => x.id === pid); if (!p) return;
     closeCardPopover(); closeMacrosModal(); closeInlineDialog(); closeLorePickerModal();
     uiState.editorPresetId = pid; uiState.editorImageDraft = String(p.customImage ?? '');
     const curD = String(p.description ?? ''), curC = getPresetColor(p); uiState.editorDescMode = curD.trim() ? 'preview' : 'edit';
+    let showMode = p.showcaseImageMode || 'banner', compMode = p.compactImageMode || 'background';
+    const defTitle = s.theme.presetTitle || '#eef0f7';
+
     const $m = $('#cr_preset_editor_modal');
+    const cField = (id, lbl, val, ph) => `<div class="cr-theme-row"><label>${escapeHtml(lbl)}</label><div class="cr-theme-input-wrap"><input type="color" id="${id}_sw" class="cr-color-swatch" value="${escapeHtml(cssColorToHex(val || curC))}" /><input type="text" id="${id}_tx" class="cr-theme-text" value="${escapeHtml(val || '')}" placeholder="${escapeHtml(ph)}" /><button type="button" id="${id}_rs" class="cr-theme-reset-btn" title="Reset">↺</button></div></div>`;
+    const mkMode = (arr, cur, attr) => arr.map(b => `<button type="button" class="cr-pill-btn${cur === b.v ? ' cr-active' : ''}" ${attr}="${b.v}">${b.l}</button>`).join('');
+
     $m.css('border-color', curC).html(`
         <div class="cr-header" style="cursor:default;"><div class="cr-title-wrap"><i class="fa-solid fa-pen cr-title-icon" style="color:${escapeHtml(curC)};"></i><span class="cr-title">Edit Preset</span></div><button type="button" id="cr_pe_close" class="cr-icon-btn cr-close-btn">✕</button></div>
         <div class="cr-modal-body">
             <div class="cr-theme-row"><label for="cr_pe_name">Preset Name</label><input id="cr_pe_name" class="cr-dialog-input" type="text" placeholder="Group Preset" /></div>
-            <div class="cr-theme-row"><label>Preset Color</label><div class="cr-theme-input-wrap"><input type="color" id="cr_pe_color_swatch" class="cr-color-swatch" value="${escapeHtml(cssColorToHex(curC))}" /><input type="text" id="cr_pe_color_text" class="cr-theme-text" value="${escapeHtml(p.color || '')}" placeholder="Using global Preset color" /><button type="button" id="cr_pe_color_reset" class="cr-theme-reset-btn">↺</button></div></div>
-            <div class="cr-theme-row"><label>Custom Banner Image (16:6 header)</label><div id="cr_pe_cover_preview" class="cr-preset-cover-preview"></div><div style="display:flex;flex-wrap:wrap;gap:6px;"><input id="cr_pe_file" type="file" accept="image/*" class="cr-hidden" /><button type="button" id="cr_pe_upload_btn" class="cr-pill-btn"><i class="fa-solid fa-upload"></i> Upload Image</button><button type="button" id="cr_pe_img_remove" class="cr-pill-btn cr-danger-btn"><i class="fa-solid fa-xmark"></i> Remove</button></div><input id="cr_pe_img_url" class="cr-theme-text" type="text" placeholder="Or paste image URL (https://...)" /></div>
+            <div class="cr-pe-color-grid">
+                ${cField('cr_pe_col', 'Preset Accent Color', p.color || '', `Default (${s.theme.srcPreset})`)}
+                ${cField('cr_pe_ttl', 'Title Color', p.titleColor || '', `Default (${defTitle})`)}
+                ${cField('cr_pe_cbt', 'Chat Button Color', p.chatBtnColor || '', 'Lighter Preset Color')}
+                ${cField('cr_pe_sbt', 'Scenario Button Color', p.scenBtnColor || '', 'Darker Preset Color')}
+            </div>
+            <div class="cr-theme-row">
+                <label>Custom Image</label>
+                <div id="cr_pe_cover_preview" class="cr-preset-cover-preview"></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;"><input id="cr_pe_file" type="file" accept="image/*" class="cr-hidden" /><button type="button" id="cr_pe_upload_btn" class="cr-pill-btn"><i class="fa-solid fa-upload"></i> Upload</button><button type="button" id="cr_pe_img_remove" class="cr-pill-btn cr-danger-btn"><i class="fa-solid fa-xmark"></i> Remove</button></div>
+                <input id="cr_pe_img_url" class="cr-theme-text" type="text" placeholder="Or paste image URL (https://...)" />
+            </div>
+            <div class="cr-pe-color-grid">
+                <div class="cr-theme-row"><label>Showcase Image Mode</label><div class="cr-btn-group" id="cr_pe_show_mode">${mkMode([{ v: 'none', l: 'None' }, { v: 'banner', l: 'Banner' }, { v: 'background', l: 'Background' }], showMode, 'data-show-mode')}</div></div>
+                <div class="cr-theme-row"><label>Compact Image Mode</label><div class="cr-btn-group" id="cr_pe_comp_mode">${mkMode([{ v: 'none', l: 'None' }, { v: 'background', l: 'Background' }], compMode, 'data-comp-mode')}</div></div>
+            </div>
             <div class="cr-theme-row"><div style="display:flex;align-items:center;justify-content:space-between;"><label style="font-size:0.72em;letter-spacing:0.5px;text-transform:uppercase;color:var(--cr-muted);">Description (Markdown)</label><button type="button" id="cr_pe_desc_toggle" class="cr-pill-btn" style="height:24px;padding:2px 9px;font-size:0.76em;"></button></div><div id="cr_pe_desc_wrap"></div></div>
         </div>
         <div class="cr-modal-footer"><button type="button" id="cr_pe_cancel" class="cr-pill-btn">Cancel</button><button type="button" id="cr_pe_save" class="cr-accent-btn">Save Changes</button></div>
     `).addClass('cr-open');
     applyTheme(); $('#cr_pe_name').val(p.name); let dd = curD;
-    const rp = () => { const src = String(uiState.editorImageDraft ?? '').trim(); $('#cr_pe_cover_preview').html(src ? `<img src="${escapeHtml(src)}" alt="Banner" decoding="async" onerror="this.parentElement.textContent='Failed to load';" />` : 'No banner (shows avatar strip)'); $('#cr_pe_img_remove').prop('disabled', !src); };
+
+    const bindCol = (id, fb, onChg) => {
+        $(`#${id}_sw`).on('input', function () { const h = String($(this).val()); $(`#${id}_tx`).val(h); onChg?.(h); });
+        $(`#${id}_tx`).on('input change', function () { const v = String($(this).val() ?? ''); if (v.trim()) $(`#${id}_sw`).val(cssColorToHex(v)); onChg?.(v); });
+        $(`#${id}_rs`).on('click', () => { $(`#${id}_tx`).val(''); $(`#${id}_sw`).val(cssColorToHex(fb)); onChg?.(''); });
+    };
+    bindCol('cr_pe_col', s.theme.srcPreset, v => { const eff = String(v || '').trim() || s.theme.srcPreset; $m.css('border-color', eff); $m.find('.cr-title-icon').css('color', eff); });
+    bindCol('cr_pe_ttl', defTitle);
+    bindCol('cr_pe_cbt', curC);
+    bindCol('cr_pe_sbt', curC);
+
+    $('#cr_pe_show_mode').on('click', '[data-show-mode]', function () { showMode = String($(this).attr('data-show-mode')); $('#cr_pe_show_mode [data-show-mode]').removeClass('cr-active'); $(this).addClass('cr-active'); });
+    $('#cr_pe_comp_mode').on('click', '[data-comp-mode]', function () { compMode = String($(this).attr('data-comp-mode')); $('#cr_pe_comp_mode [data-comp-mode]').removeClass('cr-active'); $(this).addClass('cr-active'); });
+
+    const rp = () => { const src = String(uiState.editorImageDraft ?? '').trim(); $('#cr_pe_cover_preview').html(src ? `<img src="${escapeHtml(src)}" alt="Cover" decoding="async" onerror="this.parentElement.textContent='Failed to load';" />` : 'No custom image set'); $('#cr_pe_img_remove').prop('disabled', !src); };
     if (!uiState.editorImageDraft.startsWith('data:')) $('#cr_pe_img_url').val(uiState.editorImageDraft); rp(); renderPresetEditorDescSection(dd);
-    const sc = v => { const e = String(v ?? '').trim() || getSettings().theme.srcPreset; $m.css('border-color', e); $m.find('.cr-title-icon').css('color', e); };
-    $('#cr_pe_color_swatch').on('input', function () { $('#cr_pe_color_text').val(String($(this).val())); sc($(this).val()); });
-    $('#cr_pe_color_text').on('input change', function () { const v = String($(this).val() ?? ''); if (v.trim()) $('#cr_pe_color_swatch').val(cssColorToHex(v)); sc(v); });
-    $('#cr_pe_color_reset').on('click', () => { $('#cr_pe_color_text').val(''); $('#cr_pe_color_swatch').val(cssColorToHex(getSettings().theme.srcPreset)); sc(''); });
     $('#cr_pe_upload_btn').on('click', () => $('#cr_pe_file').trigger('click'));
     $('#cr_pe_file').on('change', async function () { const f = this.files?.[0]; if (!f) return; try { uiState.editorImageDraft = await uploadImageToSTFiles(await compressImageFile(f), `preset_${p.id}`); $('#cr_pe_img_url').val(uiState.editorImageDraft.startsWith('data:') ? '' : uiState.editorImageDraft); rp(); } catch (e) { toastr?.error?.(e.message, 'Character Recaller'); } });
     $('#cr_pe_img_url').on('input change', function () { const u = String($(this).val() ?? '').trim(); if (u) uiState.editorImageDraft = u; else if (!uiState.editorImageDraft.startsWith('data:')) uiState.editorImageDraft = ''; rp(); });
@@ -828,16 +652,19 @@ function openPresetEditorModal(pid) {
     $('#cr_pe_save').on('click', () => {
         if (uiState.editorDescMode === 'edit') dd = String($('#cr_pe_desc_input').val() ?? '');
         const nx = String(uiState.editorImageDraft ?? '').trim(); if (p.customImage && p.customImage !== nx) deleteUploadedFileIfOwned(p.customImage);
-        p.name = getUniqueName(String($('#cr_pe_name').val() ?? '').trim() || 'Group Preset', getSettings().presets.filter(x => x.id !== p.id).map(x => x.name), 'Group Preset');
-        p.color = String($('#cr_pe_color_text').val() ?? '').trim(); p.customImage = nx; p.description = dd;
+        p.name = getUniqueName(String($('#cr_pe_name').val() ?? '').trim() || 'Group Preset', s.presets.filter(x => x.id !== p.id).map(x => x.name), 'Group Preset');
+        p.color = String($('#cr_pe_col_tx').val() ?? '').trim(); p.titleColor = String($('#cr_pe_ttl_tx').val() ?? '').trim();
+        p.chatBtnColor = String($('#cr_pe_cbt_tx').val() ?? '').trim(); p.scenBtnColor = String($('#cr_pe_sbt_tx').val() ?? '').trim();
+        p.showcaseImageMode = showMode; p.compactImageMode = compMode; p.customImage = nx; p.description = dd;
         SillyTavern.getContext().saveSettingsDebounced(); closePresetEditorModal(); updateLauncherBadge(); renderRecallerPanel();
     });
 }
+
 function openActiveListPopover() {
     const $pop = $('#cr_active_list_popover'), $btn = $('#cr_floating_launcher'); if (!$pop.length || !$btn.length) return;
     $btn.addClass('cr-suppress-tooltip'); const gs = getActiveSessionGroups();
     const bh = !gs.length ? '<div style="font-size:0.82em;color:var(--cr-muted);padding:4px 0;">No characters or lore enabled.</div>'
-        : gs.map(g => `<div><div class="cr-active-section-title ${g.cls}"${g.color ? ` style="--cr-item-color:${escapeHtml(g.color)};"` : ''}>${escapeHtml(g.title)}</div>${g.items.map(it => `<div class="cr-active-row"><span class="cr-active-dot ${it.cfg.strategy === 'keyword' ? 'is-keyword' : 'is-constant'}"></span><span class="cr-active-name">${it.kind === 'lore' ? `${escapeHtml(getLorebookIcon(it.bookName))} ` : ''}${escapeHtml(it.name)}</span><span class="cr-active-pos">${escapeHtml(it.cfg.position.startsWith('at_depth_') ? `@D${it.cfg.depth}` : (POSITION_OPTIONS.find(p => p.value === it.cfg.position)?.label || ''))}</span></div>`).join('')}</div>`).join('');
+        : gs.map(g => `<div><div class="cr-active-section-title ${g.cls}"${g.color ? ` style="--cr-item-color:${escapeHtml(g.color)};"` : ''}>${escapeHtml(g.title)}</div>${g.items.map(it => `<div class="cr-active-row"><span class="cr-active-dot ${it.cfg.strategy === 'keyword' ? 'is-keyword' : 'is-constant'}"></span><span class="cr-active-name">${escapeHtml(it.name)}</span><span class="cr-active-pos">${escapeHtml(it.cfg.position.startsWith('at_depth_') ? `@D${it.cfg.depth}` : (POSITION_OPTIONS.find(p => p.value === it.cfg.position)?.label || ''))}</span></div>`).join('')}</div>`).join('');
     $pop.html(`<div class="cr-popover-head" style="padding-bottom:6px;"><span class="cr-popover-title">Active Cast &amp; Lore</span><button type="button" class="cr-icon-btn cr-close-btn" id="cr_active_list_close" style="width:24px;height:24px;font-size:0.8em;">✕</button></div>${bh}`).addClass('cr-open');
     applyTheme();
     const br = $btn[0].getBoundingClientRect(), pr = $pop[0].getBoundingClientRect();
@@ -846,10 +673,6 @@ function openActiveListPopover() {
 function openMacrosModal() { closeCardPopover(); closeInlineDialog(); closePresetEditorModal(); closeLorePickerModal(); applyTheme(); $('#cr_macros_modal').addClass('cr-open'); }
 function getVisualCardEl(k, key) { return $('#cr_body').find('.cr-gallery-card, .cr-card-row').filter((_, el) => $(el).attr('data-kind') === k && $(el).attr('data-key') === key); }
 
-function buildPosChipText(cfg) {
-    const pos = POSITION_OPTIONS.find(p => p.value === cfg.position)?.label || '';
-    return cfg.strategy === 'keyword' ? `K ${pos}` : `• ${pos}`;
-}
 function syncListRowUi($r, k, key, e) {
     const cc = e.source === 'preset' && e.sourceColor ? e.sourceColor : '';
     $r.removeClass('src-chat src-scenario src-preset src-override src-none').addClass(getSourceClass(e.source)).toggleClass('is-enabled', e.cfg.enabled).toggleClass('is-disabled', !e.cfg.enabled);
@@ -863,11 +686,16 @@ function syncListRowUi($r, k, key, e) {
 function updateCardChips($c, k, key, e) {
     const cc = e.source === 'preset' && e.sourceColor ? e.sourceColor : '';
     if (cc) $c[0].style.setProperty('--cr-item-color', cc); else $c[0].style.removeProperty('--cr-item-color');
-    const srcC = getTargetScopeForEdits() === 'chat' ? (e.source === 'scenario' ? '<span class="cr-gallery-chip is-scenario">Scen</span>' : e.source === 'preset' ? '<span class="cr-gallery-chip is-preset">Prs</span>' : e.source === 'override' ? '<span class="cr-gallery-chip is-override">Ovr</span>' : '') : '';
-    const typC = k === 'lore' ? `<span class="cr-gallery-chip">${escapeHtml(getLorebookIcon(parseLoreKey(key)?.bookName))}</span>` : '';
+    let srcC = '';
+    if (getTargetScopeForEdits() === 'chat') {
+        if (e.source === 'chat' && e.cfg.enabled) srcC = '<span class="cr-gallery-chip is-chat">Chat</span>';
+        else if (e.source === 'scenario') srcC = '<span class="cr-gallery-chip is-scenario">Scenario</span>';
+        else if (e.source === 'preset') srcC = '<span class="cr-gallery-chip is-preset">Preset</span>';
+        else if (e.source === 'override') srcC = '<span class="cr-gallery-chip is-override">Overwritten</span>';
+    }
     const curC = (k === 'char' && key === getCurrentScenarioAvatar()) ? '<span class="cr-gallery-chip">Current</span>' : '';
     $c.removeClass('src-chat src-scenario src-preset src-override src-none').addClass(getSourceClass(e.source))
-        .find('.cr-gallery-meta').html(`${e.cfg.enabled ? `<span class="cr-gallery-chip">${escapeHtml(buildPosChipText(e.cfg))}</span>` : ''}${srcC}${typC}${curC}`);
+        .find('.cr-gallery-meta').html(`${e.cfg.enabled ? buildPosChipHtml(e.cfg) : ''}${srcC}${curC}`);
 }
 function syncPopoverUi($p, k, key, e) {
     const cc = e.source === 'preset' && e.sourceColor ? e.sourceColor : '';
@@ -894,7 +722,7 @@ function openItemPopover(kind, key, el) {
     $p.css({ left: `${l}px`, top: `${Math.max(10, Math.min(window.innerHeight - pr.height - 10, r.top))}px` });
 }
 
-// ---------- Rendering Tabs, Sub-Tabbed Settings, Showcase Presets & Grid ----------
+// ---------- Rendering Tabs, Settings, Presets & Grid ----------
 
 function renderTabsBar() {
     const s = getSettings();
@@ -902,8 +730,7 @@ function renderTabsBar() {
     $('#cr_tabs').html(`<button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === 'chat' ? ' cr-active' : ''}" data-tab="chat">This Chat</button><button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === 'scenario' ? ' cr-active' : ''}" data-tab="scenario">This Scenario</button><button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === 'presets' ? ' cr-active' : ''}" data-tab="presets">Presets</button>${pin}<button type="button" id="cr_add_lore_tab" class="cr-tab-add" title="Add Lorebook tab">+</button>`);
 }
 function renderPresetStrip() {
-    const $st = $('#cr_preset_strip'), s = getSettings();
-    if (uiState.tab !== 'chat' || !s.presets.length) { $st.addClass('cr-hidden').empty(); return; }
+    const $st = $('#cr_preset_strip'), s = getSettings(); if (uiState.tab !== 'chat' || !s.presets.length) { $st.addClass('cr-hidden').empty(); return; }
     const ck = getCurrentChatKey();
     $st.removeClass('cr-hidden').html(`<span class="cr-preset-strip-label">Presets:</span>${s.presets.map(p => `<button type="button" class="cr-preset-toggle-pill${isPresetLinked('chat', ck, p.id) ? ' cr-active' : ''}" style="--cr-item-color:${escapeHtml(getPresetColor(p))};" data-strip-preset="${escapeHtml(p.id)}" title="${isPresetLinked('chat', ck, p.id) ? 'Active in this Chat — click to unlink' : 'Link to this Chat'}">${escapeHtml(p.name)}</button>`).join('')}`);
 }
@@ -930,7 +757,7 @@ function renderSavedCombosList() {
         : combos.map(c => `<div class="cr-saved-combo-card" data-saved-combo-id="${escapeHtml(c.id)}"><div class="cr-saved-combo-head"><input type="text" class="cr-theme-text" data-saved-combo-name="${escapeHtml(c.id)}" value="${escapeHtml(c.name)}" placeholder="Combo name" /><button type="button" class="cr-pill-btn cr-danger-btn" data-saved-combo-del="${escapeHtml(c.id)}"><i class="fa-solid fa-trash"></i></button></div><div class="cr-combo-tray" style="margin-top:0;">${buildComboPillsHtml(c.fields, 'data-saved-combo-pill')}</div></div>`).join(''));
 }
 function refreshThemeFieldDropdowns() {
-    const s = getSettings(), btns = [...DEFAULT_MACRO_FIELD_BUTTONS, ...(s.customCombos || []).map(c => ({ value: `combo:${c.id}`, label: c.name })), { value: 'custom_combo', label: 'Custom' }];
+    const s = getSettings(), btns = [{ value: 'description', label: 'Description' }, { value: 'personality', label: 'Personality' }, { value: 'scenario', label: 'Scenario' }, { value: 'all', label: 'Full Profile' }, ...(s.customCombos || []).map(c => ({ value: `combo:${c.id}`, label: c.name })), { value: 'custom_combo', label: 'Custom' }];
     $('#cr_default_macro_field_group').html(btns.map(b => `<button type="button" class="cr-pill-btn${s.defaultField === b.value ? ' cr-active' : ''}" data-default-field="${escapeHtml(b.value)}">${escapeHtml(b.label)}</button>`).join(''));
     const $dp = $('#cr_dp_field'); if ($dp.length) { $dp.html(buildFieldSelectHtml(s.defaultPlacement.field, false)); autoSizeSelect($dp[0]); }
 }
@@ -939,14 +766,11 @@ function renderThemeView($body) {
     const s = getSettings(), { saveSettingsDebounced } = SillyTavern.getContext(), dp = s.defaultPlacement, st = uiState.settingsTab || 'general';
     const mk = (arr, cur, attr) => arr.map(b => `<button type="button" class="cr-pill-btn${cur === b.value ? ' cr-active' : ''}" ${attr}="${escapeHtml(b.value)}">${escapeHtml(b.label)}</button>`).join('');
     const subTabs = `<div class="cr-settings-subtabs">${mk([{ value: 'general', label: 'General' }, { value: 'macros', label: 'Macros & Combos' }, { value: 'appearance', label: 'Appearance & Data' }], st, 'data-settings-tab')}</div>`;
-
     let sectionHtml = '';
     if (st === 'general') {
-        const sz = Math.min(400, Math.max(60, Number.parseInt(s.galleryCardSize, 10) || 126));
-        const posOpts = POSITION_OPTIONS.map(o => `<option value="${o.value}">${escapeHtml(o.label)}</option>`).join('');
+        const sz = Math.min(400, Math.max(60, Number.parseInt(s.galleryCardSize, 10) || 126)), posOpts = POSITION_OPTIONS.map(o => `<option value="${o.value}">${escapeHtml(o.label)}</option>`).join('');
         sectionHtml = `
-            <div class="cr-theme-section">
-                <div class="cr-theme-heading"><span><i class="fa-solid fa-sliders"></i>&nbsp; General &amp; Layout</span></div>
+            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-sliders"></i>&nbsp; General &amp; Layout</span></div>
                 <div class="cr-theme-row"><label>Default View Mode</label><div class="cr-btn-group" id="cr_default_view_group">${mk([{ value: 'remember', label: 'Remember last' }, { value: 'list', label: 'List' }, { value: 'gallery', label: 'Gallery' }], s.defaultViewMode, 'data-default-view')}</div></div>
                 <div class="cr-theme-row"><label>Gallery Card Size (px)</label><div class="cr-slider-wrap"><input id="cr_card_size_slider" class="cr-slider" type="range" min="84" max="240" step="2" value="${Math.min(240, Math.max(84, sz))}" /><input id="cr_card_size_num" class="cr-slider-num" type="number" min="60" max="400" value="${sz}" /><button type="button" id="cr_card_size_reset" class="cr-theme-reset-btn">↺</button></div></div>
                 <div class="cr-theme-row"><label>Image Quality (Thumbnails fall back to full PNG)</label><div class="cr-btn-group" id="cr_img_quality_group">${mk([{ value: 'thumbnail', label: 'Thumbnails' }, { value: 'full', label: 'Full PNG' }], s.imageQuality, 'data-img-quality')}</div></div>
@@ -956,50 +780,35 @@ function renderThemeView($body) {
                 ${buildCircleToggleHtml('cr_set_animations', 'animationsEnabled', Boolean(s.animationsEnabled), 'Enable popup animations')}
                 ${buildCircleToggleHtml('cr_set_outside_close', 'closeOnOutsideClick', Boolean(s.closeOnOutsideClick), 'Close menu when clicking outside')}
             </div>
-            <div class="cr-theme-section">
-                <div class="cr-theme-heading"><span><i class="fa-solid fa-location-dot"></i>&nbsp; Default Character Placement</span></div>
+            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-location-dot"></i>&nbsp; Default Character Placement</span></div>
                 <div class="cr-controls" style="background:rgba(0,0,0,0.22);"><div class="cr-ctrl"><label>Strategy</label><select id="cr_dp_strategy" class="cr-autosize"><option value="constant">🔵 Constant</option><option value="keyword">🟢 Keyword</option></select></div><div class="cr-ctrl"><label>Position</label><select id="cr_dp_position" class="cr-autosize">${posOpts}</select></div><div class="cr-ctrl" id="cr_dp_depth_wrap"><label>Depth</label><input id="cr_dp_depth" type="number" min="0" max="1000" value="${escapeHtml(dp.depth)}" /></div><div class="cr-ctrl"><label>Order</label><input id="cr_dp_order" class="cr-num-wide" type="number" min="0" value="${escapeHtml(dp.order)}" /></div><div class="cr-ctrl"><label>Trigger %</label><input id="cr_dp_trigger" type="number" min="0" max="100" value="${escapeHtml(dp.trigger)}" /></div><div class="cr-ctrl"><label>Field</label><select id="cr_dp_field" class="cr-autosize"></select></div><div id="cr_dp_combo_tray" class="cr-combo-tray${dp.field === 'custom_combo' ? '' : ' cr-hidden'}"><span class="cr-combo-tray-label">Default Combo:</span>${buildComboPillsHtml(dp.customCombo, 'data-dp-combo-field')}</div></div>
-            </div>
-        `;
+            </div>`;
     } else if (st === 'macros') {
         sectionHtml = `
-            <div class="cr-theme-section">
-                <div class="cr-theme-heading"><span><i class="fa-solid fa-code"></i>&nbsp; Macro Defaults</span></div>
+            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-code"></i>&nbsp; Macro Defaults</span></div>
                 <div class="cr-theme-row"><label>Default field for <code>{{card::Name}}</code> macro</label><div class="cr-btn-group" id="cr_default_macro_field_group"></div><div id="cr_macro_combo_tray" class="cr-combo-tray${s.defaultField === 'custom_combo' ? '' : ' cr-hidden'}"><span class="cr-combo-tray-label">Macro Combo:</span>${buildComboPillsHtml(s.defaultMacroCombo, 'data-macro-combo-field')}</div></div>
                 ${buildCircleToggleHtml('cr_set_rep_char', 'replaceCharMacro', Boolean(s.replaceCharMacro), 'Replace <code>{{char}}</code> inside pulled text with that character\'s name')}
                 ${buildCircleToggleHtml('cr_set_rep_user', 'replaceUserMacro', Boolean(s.replaceUserMacro), 'Replace <code>{{user}}</code> inside pulled text with your persona name')}
             </div>
-            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-layer-group"></i>&nbsp; Saved Custom Combos (<span id="cr_combos_count"></span>)</span><button type="button" id="cr_combo_create_btn" class="cr-accent-btn">+ New Combo</button></div><div id="cr_saved_combos_list" style="display:flex;flex-direction:column;gap:8px;"></div></div>
-        `;
+            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-layer-group"></i>&nbsp; Saved Custom Combos (<span id="cr_combos_count"></span>)</span><button type="button" id="cr_combo_create_btn" class="cr-accent-btn">+ New Combo</button></div><div id="cr_saved_combos_list" style="display:flex;flex-direction:column;gap:8px;"></div></div>`;
     } else {
         const cRow = (f, sw = true) => { const v = s.theme[f.key] ?? DEFAULT_THEME[f.key]; return `<div class="cr-theme-row"><label>${escapeHtml(f.label)}</label><div class="cr-theme-input-wrap">${sw ? `<input type="color" class="cr-color-swatch" data-theme-swatch="${f.key}" value="${escapeHtml(cssColorToHex(v))}" />` : ''}<input type="text" class="cr-theme-text" data-theme-key="${f.key}" value="${escapeHtml(v)}" /><button type="button" class="cr-theme-reset-btn" data-theme-reset="${f.key}">↺</button></div></div>`; };
         sectionHtml = `
-            <div class="cr-theme-section">
-                <div class="cr-theme-heading"><span><i class="fa-solid fa-swatchbook"></i>&nbsp; Readability &amp; Source Colors</span><button type="button" id="cr_source_colors_reset" class="cr-pill-btn">Reset Colors</button></div>
-                ${buildCircleToggleHtml('cr_set_solid_noblur', 'solidNoBlur', Boolean(s.solidNoBlur), 'Solid Dark / No Blur mode (prevents background chat text bleeding through &amp; boosts performance)')}
+            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-swatchbook"></i>&nbsp; Source &amp; Title Colors</span><button type="button" id="cr_source_colors_reset" class="cr-pill-btn">Reset Colors</button></div>
+                ${buildCircleToggleHtml('cr_set_solid_noblur', 'solidNoBlur', Boolean(s.solidNoBlur), 'Solid Dark Mode (no blur)')}
                 ${SOURCE_COLOR_FIELDS.map(f => cRow(f, true)).join('')}
             </div>
             <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-palette"></i>&nbsp; Interface Theme</span><button type="button" id="cr_theme_reset_all" class="cr-pill-btn">Reset Theme</button></div>${THEME_FIELDS.map(f => cRow(f, f.isColor)).join('')}</div>
-            <div class="cr-theme-section">
-                <div class="cr-theme-heading"><span><i class="fa-solid fa-file-export"></i>&nbsp; Backup (Presets &amp; Custom Combos)</span></div>
-                <div class="cr-danger-grid"><button type="button" id="cr_export_btn" class="cr-pill-btn"><i class="fa-solid fa-download"></i> Export JSON</button><input id="cr_import_file" type="file" accept=".json,application/json" class="cr-hidden" /><button type="button" id="cr_import_btn" class="cr-pill-btn"><i class="fa-solid fa-upload"></i> Import JSON</button></div>
-            </div>
-            <div class="cr-theme-section">
-                <div class="cr-theme-heading"><span><i class="fa-solid fa-triangle-exclamation"></i>&nbsp; Reset &amp; Data Management</span></div>
-                <div class="cr-danger-grid"><button type="button" id="cr_cleanup_orphans_btn" class="cr-pill-btn">Clean Up Orphaned Data</button><button type="button" id="cr_reset_settings_btn" class="cr-pill-btn">Reset Settings to Default</button><button type="button" id="cr_clear_chats_btn" class="cr-danger-outline-btn">Clear Per-Chat</button><button type="button" id="cr_clear_scenarios_btn" class="cr-danger-outline-btn">Clear Per-Scenario</button><button type="button" id="cr_clear_presets_btn" class="cr-danger-outline-btn">Clear All Presets</button></div>
-                <div style="font-size:0.74em;color:var(--cr-muted);">Config is stored in <code>extension_settings.character_recaller</code> inside ST's <code>settings.json</code>. Uploaded images live in <code>/user/files/</code>.</div>
-            </div>
-        `;
+            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-file-export"></i>&nbsp; Backup (Presets &amp; Custom Combos)</span></div><div class="cr-danger-grid"><button type="button" id="cr_export_btn" class="cr-pill-btn"><i class="fa-solid fa-download"></i> Export JSON</button><input id="cr_import_file" type="file" accept=".json,application/json" class="cr-hidden" /><button type="button" id="cr_import_btn" class="cr-pill-btn"><i class="fa-solid fa-upload"></i> Import JSON</button></div></div>
+            <div class="cr-theme-section"><div class="cr-theme-heading"><span><i class="fa-solid fa-triangle-exclamation"></i>&nbsp; Reset &amp; Data Management</span></div><div class="cr-danger-grid"><button type="button" id="cr_cleanup_orphans_btn" class="cr-pill-btn">Clean Up Orphaned Data</button><button type="button" id="cr_reset_settings_btn" class="cr-pill-btn">Reset Settings to Default</button><button type="button" id="cr_clear_chats_btn" class="cr-danger-outline-btn">Clear Per-Chat</button><button type="button" id="cr_clear_scenarios_btn" class="cr-danger-outline-btn">Clear Per-Scenario</button><button type="button" id="cr_clear_presets_btn" class="cr-danger-outline-btn">Clear All Presets</button></div><div style="font-size:0.74em;color:var(--cr-muted);">Config is stored in <code>extension_settings.character_recaller</code> inside ST's <code>settings.json</code>. Uploaded images live in <code>/user/files/</code>.</div></div>`;
     }
-
     $body.html(`${subTabs}${sectionHtml}`);
     $body.find('[data-settings-tab]').on('click', function () { uiState.settingsTab = String($(this).attr('data-settings-tab')); renderThemeView($body); });
     $body.find('[data-setting-toggle]').on('click', function () { const k = String($(this).attr('data-setting-toggle')), nx = !s[k]; s[k] = nx; $(this).toggleClass('is-checked', nx).attr('aria-checked', String(nx)); tokenCache.clear(); applyTheme(); saveSettingsDebounced(); });
-
     if (st === 'general') {
         $('#cr_default_view_group').on('click', '[data-default-view]', function () { s.defaultViewMode = String($(this).attr('data-default-view')); $('#cr_default_view_group [data-default-view]').removeClass('cr-active'); $(this).addClass('cr-active'); saveSettingsDebounced(); });
-        const applySz = v => { const c = Math.min(400, Math.max(60, Number.parseInt(v, 10) || 126)); s.galleryCardSize = c; $('#cr_card_size_slider').val(Math.min(240, Math.max(84, c))); $('#cr_card_size_num').val(c); applyTheme(); saveSettingsDebounced(); };
-        $('#cr_card_size_slider').on('input', function () { applySz($(this).val()); }); $('#cr_card_size_num').on('change input', function () { const n = Number.parseInt($(this).val(), 10); if (Number.isFinite(n) && n >= 60) applySz(n); }); $('#cr_card_size_reset').on('click', () => applySz(126));
+        const aSz = v => { const c = Math.min(400, Math.max(60, Number.parseInt(v, 10) || 126)); s.galleryCardSize = c; $('#cr_card_size_slider').val(Math.min(240, Math.max(84, c))); $('#cr_card_size_num').val(c); applyTheme(); saveSettingsDebounced(); };
+        $('#cr_card_size_slider').on('input', function () { aSz($(this).val()); }); $('#cr_card_size_num').on('change input', function () { const n = Number.parseInt($(this).val(), 10); if (Number.isFinite(n) && n >= 60) aSz(n); }); $('#cr_card_size_reset').on('click', () => aSz(126));
         $('#cr_img_quality_group').on('click', '[data-img-quality]', function () { s.imageQuality = String($(this).attr('data-img-quality')); $('#cr_img_quality_group [data-img-quality]').removeClass('cr-active'); $(this).addClass('cr-active'); saveSettingsDebounced(); });
         $('#cr_page_size_group').on('click', '[data-page-size]', function () { const m = String($(this).attr('data-page-size')); s.pageSizeMode = m; uiState.page = 1; $('#cr_page_size_group [data-page-size]').removeClass('cr-active'); $(this).addClass('cr-active'); $('#cr_page_size_custom').toggleClass('cr-hidden', m !== 'custom'); saveSettingsDebounced(); });
         $('#cr_page_size_custom').on('change input', function () { const n = Number.parseInt($(this).val(), 10); if (Number.isFinite(n) && n >= 1) { s.pageSizeCustom = Math.min(9999, n); uiState.page = 1; saveSettingsDebounced(); } });
@@ -1026,28 +835,53 @@ function renderThemeView($body) {
     } else {
         $('#cr_source_colors_reset').on('click', () => { for (const f of SOURCE_COLOR_FIELDS) s.theme[f.key] = DEFAULT_THEME[f.key]; applyTheme(); saveSettingsDebounced(); renderThemeView($body); });
         $('#cr_theme_reset_all').on('click', () => { s.theme = { ...DEFAULT_THEME }; s.solidNoBlur = false; applyTheme(); saveSettingsDebounced(); renderThemeView($body); });
-        $('#cr_export_btn').on('click', () => {
-            const payload = JSON.stringify({ app: 'character_recaller', version: '3.0.0', presets: s.presets, customCombos: s.customCombos }, null, 2);
-            const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' })), a = document.createElement('a');
-            a.href = url; a.download = 'character-recaller-backup.json'; a.click(); URL.revokeObjectURL(url);
-        });
+        $('#cr_export_btn').on('click', () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'character_recaller', version: '3.1.0', presets: s.presets, customCombos: s.customCombos }, null, 2)], { type: 'application/json' })), a = document.createElement('a'); a.href = u; a.download = 'character-recaller-backup.json'; a.click(); URL.revokeObjectURL(u); });
         $('#cr_import_btn').on('click', () => $('#cr_import_file').trigger('click'));
         $('#cr_import_file').on('change', async function () {
             const f = this.files?.[0]; if (!f) return;
             try {
-                const json = JSON.parse(await f.text()); let addedP = 0, addedC = 0;
-                if (Array.isArray(json.presets)) for (const p of json.presets) if (p && typeof p === 'object') { s.presets.push({ id: `preset_${Date.now()}_${Math.floor(Math.random() * 1e4)}`, name: getUniqueName(p.name, s.presets.map(x => x.name), 'Imported Preset'), color: p.color || pickRandomPresetColor(), description: String(p.description || ''), customImage: String(p.customImage || ''), entries: (p.entries && typeof p.entries === 'object') ? p.entries : {} }); addedP++; }
-                if (Array.isArray(json.customCombos)) for (const c of json.customCombos) if (c && s.customCombos.length < MAX_CUSTOM_COMBOS) { s.customCombos.push({ id: `combo_${Date.now()}_${Math.floor(Math.random() * 1e4)}`, name: getUniqueName(c.name, s.customCombos.map(x => x.name), 'Custom Combo'), fields: normalizeComboArray(c.fields) }); addedC++; }
-                saveSettingsDebounced(); updateLauncherBadge(); toastr?.success?.(`Imported ${addedP} preset(s) and ${addedC} combo(s).`, 'Character Recaller');
+                const j = JSON.parse(await f.text()); let ap = 0, ac = 0;
+                if (Array.isArray(j.presets)) for (const p of j.presets) if (p && typeof p === 'object') { s.presets.push({ id: `preset_${Date.now()}_${Math.floor(Math.random() * 1e4)}`, name: getUniqueName(p.name, s.presets.map(x => x.name), 'Imported Preset'), color: p.color || pickRandomPresetColor(), titleColor: p.titleColor || '', chatBtnColor: p.chatBtnColor || '', scenBtnColor: p.scenBtnColor || '', showcaseImageMode: p.showcaseImageMode || 'banner', compactImageMode: p.compactImageMode || 'background', description: String(p.description || ''), customImage: String(p.customImage || ''), entries: (p.entries && typeof p.entries === 'object') ? p.entries : {} }); ap++; }
+                if (Array.isArray(j.customCombos)) for (const c of j.customCombos) if (c && s.customCombos.length < MAX_CUSTOM_COMBOS) { s.customCombos.push({ id: `combo_${Date.now()}_${Math.floor(Math.random() * 1e4)}`, name: getUniqueName(c.name, s.customCombos.map(x => x.name), 'Custom Combo'), fields: normalizeComboArray(c.fields) }); ac++; }
+                saveSettingsDebounced(); updateLauncherBadge(); toastr?.success?.(`Imported ${ap} preset(s) and ${ac} combo(s).`, 'Character Recaller');
             } catch { toastr?.error?.('Invalid backup JSON file.', 'Character Recaller'); }
             $(this).val('');
         });
         $('#cr_cleanup_orphans_btn').on('click', async () => { if (s.pinnedLorebooks.length) await ensureLorebooksCached(s.pinnedLorebooks); const n = cleanupOrphanData(); toastr?.info?.(n > 0 ? `Cleaned up ${n} orphaned record(s).` : 'No orphaned data found!', 'Character Recaller'); updateLauncherBadge(); });
-        $('#cr_reset_settings_btn').on('click', () => doubleConfirmDialog({ title: 'Reset Settings to Default', firstMessage: 'Reset theme, colors, layout, readability, and placement defaults? Presets, combos, lorebooks, and chat/scenario selections stay safe.', secondMessage: 'Final confirmation: restore settings to defaults?', confirmLabel: 'Reset Settings', onConfirmed: () => { Object.assign(s, { defaultField: 'description', defaultMacroCombo: [...DEFAULT_COMBO], replaceCharMacro: true, replaceUserMacro: true, defaultViewMode: 'remember', lastViewMode: 'list', imageQuality: 'thumbnail', galleryCardSize: 126, animationsEnabled: true, solidNoBlur: false, presetDensity: 'showcase', pageSizeMode: '25', pageSizeCustom: 25, panelSize: 'default', dragMode: 'disabled', closeOnOutsideClick: false, defaultPlacement: { ...DEFAULT_PLACEMENT, customCombo: [...DEFAULT_COMBO] }, theme: { ...DEFAULT_THEME }, floatingButtonPos: null }); uiState.page = 1; applyTheme(); applyPanelLayout({ recenter: true }); applyFloatingButtonVisibility(); saveSettingsDebounced(); renderThemeView($body); } }));
+        $('#cr_reset_settings_btn').on('click', () => doubleConfirmDialog({ title: 'Reset Settings to Default', firstMessage: 'Reset theme, colors, layout, readability, and placement defaults?', secondMessage: 'Final confirmation?', confirmLabel: 'Reset Settings', onConfirmed: () => { Object.assign(s, { defaultField: 'description', defaultMacroCombo: [...DEFAULT_COMBO], replaceCharMacro: true, replaceUserMacro: true, defaultViewMode: 'remember', lastViewMode: 'list', imageQuality: 'thumbnail', galleryCardSize: 126, animationsEnabled: true, solidNoBlur: false, presetDensity: 'showcase', pageSizeMode: '25', pageSizeCustom: 25, panelSize: 'default', dragMode: 'disabled', closeOnOutsideClick: false, defaultPlacement: { ...DEFAULT_PLACEMENT, customCombo: [...DEFAULT_COMBO] }, theme: { ...DEFAULT_THEME }, floatingButtonPos: null }); uiState.page = 1; applyTheme(); applyPanelLayout({ recenter: true }); applyFloatingButtonVisibility(); saveSettingsDebounced(); renderThemeView($body); } }));
         $('#cr_clear_chats_btn').on('click', () => doubleConfirmDialog({ title: 'Clear All Per-Chat', firstMessage: 'Delete all per-chat character & lore overrides and preset links?', secondMessage: 'Final confirmation?', confirmLabel: 'Delete All', onConfirmed: () => { s.chats = {}; s.chatLore = {}; s.chatPresets = {}; saveSettingsDebounced(); updateLauncherBadge(); } }));
         $('#cr_clear_scenarios_btn').on('click', () => doubleConfirmDialog({ title: 'Clear All Per-Scenario', firstMessage: 'Delete all per-scenario baselines and preset links?', secondMessage: 'Final confirmation?', confirmLabel: 'Delete All', onConfirmed: () => { s.scenarios = {}; s.scenarioLore = {}; s.scenarioPresets = {}; saveSettingsDebounced(); updateLauncherBadge(); } }));
         $('#cr_clear_presets_btn').on('click', () => doubleConfirmDialog({ title: 'Clear All Presets', firstMessage: `Delete all ${s.presets.length} preset(s)?`, secondMessage: 'Final confirmation?', confirmLabel: 'Delete All', onConfirmed: () => { for (const p of s.presets) deleteUploadedFileIfOwned(p.customImage); s.presets = []; s.chatPresets = {}; s.scenarioPresets = {}; uiState.editingPresetId = null; saveSettingsDebounced(); updateLauncherBadge(); } }));
     }
+}
+
+// Adaptive Preset Avatar Grid (fills empty space cleanly when no description!)
+function buildPresetAvatarGridHtml(ctx, cmap, avs, hasDesc, isCompact) {
+    if (!avs.length) return '<div class="cr-preset-empty-avatars" style="padding:10px 0;">No cards added yet</div>';
+    let cols = 4, maxShow = 4, gridCls = 'is-single-row';
+    if (isCompact) {
+        gridCls = 'is-compact-row';
+        cols = Math.min(4, avs.length);
+        maxShow = 4;
+    } else if (hasDesc) {
+        gridCls = 'is-single-row';
+        cols = Math.min(4, avs.length);
+        maxShow = 4;
+    } else {
+        // Showcase with NO description -> larger portraits & up to 2 balanced rows!
+        gridCls = 'is-full-grid';
+        if (avs.length === 1) { cols = 1; maxShow = 1; }
+        else if (avs.length === 2) { cols = 2; maxShow = 2; }
+        else if (avs.length === 3) { cols = 3; maxShow = 3; }
+        else if (avs.length === 4) { cols = 2; maxShow = 4; }
+        else if (avs.length <= 6) { cols = 3; maxShow = 6; }
+        else { cols = 4; maxShow = 8; }
+    }
+    const overflow = avs.length > maxShow;
+    const shownCount = overflow ? maxShow - 1 : avs.length;
+    const thumbs = avs.slice(0, shownCount).map(av => cmap.has(av) ? buildAvatarImgHtml(ctx, av, readRawField(cmap.get(av), 'name'), 'cr-preset-grid-thumb') : '').join('');
+    const moreTile = overflow ? `<div class="cr-preset-overflow-tile">+${avs.length - shownCount}</div>` : '';
+    return `<div class="cr-preset-avatar-grid cols-${cols} ${gridCls}">${thumbs}${moreTile}</div>`;
 }
 
 function renderPresetsOverview($body, ctx, s) {
@@ -1056,20 +890,27 @@ function renderPresetsOverview($body, ctx, s) {
     if (!allP.length) { $body.html(`<div class="cr-empty"><i class="fa-solid fa-layer-group" style="font-size:2em;opacity:0.5;"></i><div class="cr-empty-title">No Presets Created</div><div class="cr-empty-sub">Group character cards into reusable showcase sets to link live into any chat or scenario.</div><button type="button" class="cr-accent-btn" id="cr_preset_create_btn">+ New Preset</button></div>`); return; }
     const q = uiState.presetSearch.trim().toLowerCase(), cf = uiState.presetCharFilter;
     const flt = allP.filter(p => (!q || String(p.name ?? '').toLowerCase().includes(q) || String(p.description ?? '').toLowerCase().includes(q)) && (!cf || p.entries?.[cf]?.enabled));
-    const head = `<div class="cr-presets-header"><span style="font-size:0.85em;color:var(--cr-muted);">${flt.length === allP.length ? `${allP.length} preset${allP.length === 1 ? '' : 's'}` : `${flt.length} of ${allP.length} presets`}</span><div style="display:flex;gap:6px;align-items:center;"><div class="cr-btn-group"><button type="button" class="cr-pill-btn${isCompact ? ' cr-active' : ''}" data-preset-density="compact" title="Compact cards">Compact</button><button type="button" class="cr-pill-btn${!isCompact ? ' cr-active' : ''}" data-preset-density="showcase" title="Showcase cards">Showcase</button></div><button type="button" class="cr-accent-btn" id="cr_preset_create_btn">+ New Preset</button></div></div>`;
+    const head = `<div class="cr-presets-header"><span style="font-size:0.85em;color:var(--cr-muted);">${flt.length === allP.length ? `${allP.length} preset${allP.length === 1 ? '' : 's'}` : `${flt.length} of ${allP.length} presets`}</span><div style="display:flex;gap:6px;align-items:center;"><div class="cr-btn-group"><button type="button" class="cr-pill-btn${isCompact ? ' cr-active' : ''}" data-preset-density="compact">Compact</button><button type="button" class="cr-pill-btn${!isCompact ? ' cr-active' : ''}" data-preset-density="showcase">Showcase</button></div><button type="button" class="cr-accent-btn" id="cr_preset_create_btn">+ New Preset</button></div></div>`;
     if (!flt.length) { $body.html(`${head}<div class="cr-empty"><div class="cr-empty-sub">No presets match your search or filter.</div></div>`); return; }
 
     const cards = flt.map(p => {
         const avs = Object.entries(p.entries || {}).filter(([, c]) => c?.enabled).map(([a]) => a);
         const cl = isPresetLinked('chat', ck, p.id), sl = isPresetLinked('scenario', sa, p.id);
         const pc = getPresetColor(p), ci = String(p.customImage ?? '').trim(), dr = String(p.description ?? '').trim();
+        const imgMode = ci ? (isCompact ? (p.compactImageMode || 'background') : (p.showcaseImageMode || 'banner')) : 'none';
+        const styleParts = [`--cr-item-color:${pc}`];
+        if (p.titleColor) styleParts.push(`--cr-preset-title-color:${p.titleColor}`);
+        if (p.chatBtnColor) styleParts.push(`--cr-chat-btn-color:${p.chatBtnColor}`);
+        if (p.scenBtnColor) styleParts.push(`--cr-scen-btn-color:${p.scenBtnColor}`);
         const cntPill = `<span class="cr-preset-count">${avs.length} card${avs.length === 1 ? '' : 's'}</span>`;
-        const banner = (!isCompact && ci) ? `<div class="cr-preset-card-banner"><img src="${escapeHtml(ci)}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none';" /><div class="cr-preset-banner-overlay"><span class="cr-preset-name">${escapeHtml(p.name)}</span>${cntPill}</div></div>` : '';
-        const topRow = (!banner) ? `<div class="cr-preset-card-top"><span class="cr-preset-name">${escapeHtml(p.name)}</span>${cntPill}</div>` : '';
-        const strip = avs.length ? `<div class="cr-preset-avatar-strip">${avs.slice(0, 4).map(av => cmap.has(av) ? buildAvatarImgHtml(ctx, av, readRawField(cmap.get(av), 'name'), 'cr-preset-strip-avatar') : '').join('')}${avs.length > 4 ? `<span class="cr-preset-overflow-pill">+${avs.length - 4}</span>` : ''}</div>` : `<div class="cr-preset-empty-avatars" style="padding:10px 0;">No cards added yet</div>`;
+        const bgEl = imgMode === 'background' ? `<div class="cr-preset-bg"><img src="${escapeHtml(ci)}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.remove();" /></div>` : '';
+        const banner = imgMode === 'banner' ? `<div class="cr-preset-card-banner"><img src="${escapeHtml(ci)}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none';" /><div class="cr-preset-banner-overlay"><span class="cr-preset-name">${escapeHtml(p.name)}</span>${cntPill}</div></div>` : '';
+        const topRow = !banner ? `<div class="cr-preset-card-top"><span class="cr-preset-name">${escapeHtml(p.name)}</span>${cntPill}</div>` : '';
+        const hasDesc = !isCompact && Boolean(dr);
+        const gridHtml = buildPresetAvatarGridHtml(ctx, cmap, avs, hasDesc, isCompact);
         const isExp = expandedPresetDescs.has(p.id), needsMore = dr.length > 180 || dr.split('\n').length > 4;
-        const desc = (!isCompact && dr) ? `<div class="cr-preset-desc-wrap"><div class="cr-preset-desc-body cr-md${(!isExp && needsMore) ? ' is-clamped' : ' is-expanded'}">${renderSafeMarkdown(dr)}</div>${needsMore ? `<button type="button" class="cr-preset-desc-more" data-preset-desc-toggle="${escapeHtml(p.id)}">${isExp ? 'Show less' : 'Show more'}</button>` : ''}</div>` : '';
-        return `<div class="cr-preset-card${(cl || sl) ? ' is-linked' : ''}" style="--cr-item-color:${escapeHtml(pc)};" data-preset-id="${escapeHtml(p.id)}">${banner}<div class="cr-preset-inner">${topRow}${strip}${desc}<div class="cr-preset-actions"><button type="button" class="cr-pill-btn cr-preset-card-sel-btn" data-preset-action="edit">Cards</button><button type="button" class="cr-pill-btn cr-link-chat${cl ? ' cr-active' : ''}" data-preset-action="toggle-chat" title="${cl ? 'Active in this Chat — click to unlink' : 'Link to this Chat'}" ${ck ? '' : 'disabled'}>Chat</button><button type="button" class="cr-pill-btn cr-link-scen${sl ? ' cr-active' : ''}" data-preset-action="toggle-scenario" title="${sl ? 'Active on this Scenario — click to unlink' : 'Link to this Scenario'}" ${sa ? '' : 'disabled'}>Scenario</button><button type="button" class="cr-pill-btn" data-preset-action="details" title="Edit preset details"><i class="fa-solid fa-pen"></i></button><button type="button" class="cr-pill-btn cr-danger-btn" data-preset-action="delete" title="Delete preset"><i class="fa-solid fa-trash"></i></button></div></div></div>`;
+        const desc = hasDesc ? `<div class="cr-preset-desc-wrap"><div class="cr-preset-desc-body cr-md${(!isExp && needsMore) ? ' is-clamped' : ' is-expanded'}">${renderSafeMarkdown(dr)}</div>${needsMore ? `<button type="button" class="cr-preset-desc-more" data-preset-desc-toggle="${escapeHtml(p.id)}">${isExp ? 'Show less' : 'Show more'}</button>` : ''}</div>` : '';
+        return `<div class="cr-preset-card${(cl || sl) ? ' is-linked' : ''}${imgMode === 'background' ? ' has-bg-image' : ''}" style="${escapeHtml(styleParts.join(';'))};" data-preset-id="${escapeHtml(p.id)}">${bgEl}${banner}<div class="cr-preset-inner">${topRow}${gridHtml}${desc}<div class="cr-preset-footer"><div class="cr-preset-row-manage"><button type="button" class="cr-pill-btn cr-preset-card-sel-btn" data-preset-action="edit">Cards</button><button type="button" class="cr-pill-btn" data-preset-action="details" title="Edit preset details"><i class="fa-solid fa-pen"></i></button><button type="button" class="cr-pill-btn cr-danger-btn" data-preset-action="delete" title="Delete preset"><i class="fa-solid fa-trash"></i></button></div><div class="cr-preset-row-activate"><span class="cr-preset-activate-label">Activate:</span><button type="button" class="cr-pill-btn cr-act-chat${cl ? ' cr-active' : ''}" data-preset-action="toggle-chat" title="${cl ? 'Active in this Chat — click to unlink' : 'Link to this Chat'}" ${ck ? '' : 'disabled'}>Chat</button><button type="button" class="cr-pill-btn cr-act-scen${sl ? ' cr-active' : ''}" data-preset-action="toggle-scenario" title="${sl ? 'Active on this Scenario — click to unlink' : 'Link to this Scenario'}" ${sa ? '' : 'disabled'}>Scenario</button></div></div></div></div>`;
     }).join('');
     $body.html(`${head}<div class="cr-preset-grid">${cards}</div>`);
 }
@@ -1119,13 +960,11 @@ function renderRecallerPanel() {
         if (uiState.tab === 'chat' || uiState.tab === 'scenario') for (const b of s.pinnedLorebooks) { const bd = loreBookCache.get(b); if (!bd?.entries) continue; for (const raw of Object.values(bd.entries)) { if (!raw) continue; const k = makeLoreKey(b, raw.uid), e = getDisplayItem('lore', k); if (!e.cfg.enabled && e.source !== 'override') continue; totAll++; if (e.cfg.enabled) totEn++; rawItems.push({ kind: 'lore', key: k, name: getLoreEntryTitle(raw), bookName: b, rawEntry: raw, entry: e }); } }
     }
 
-    // Live Token Budget summary in context bar
-    const budget = computeBudgetSummary(rawItems);
-    const budgetParts = [];
-    if (budget.constant > 0) budgetParts.push(`Const: ~${formatTok(budget.constant)}`);
-    if (budget.keyword > 0) budgetParts.push(`Key: ~${formatTok(budget.keyword)}`);
-    $('#cr_token_budget').toggleClass('cr-hidden', !budgetParts.length).text(budgetParts.length ? `${budgetParts.join(' · ')} tok` : '');
-    $('#cr_phase_note').text(uiState.tab === 'chat' ? (s.enabled ? (ck ? 'Final active mix' : 'Open a chat') : 'Disabled') : uiState.tab === 'scenario' ? 'Global baseline' : loreBook ? 'Read-only lorebook' : 'Live sync').toggleClass('is-live', Boolean(s.enabled));
+    const budget = computeBudgetSummary(rawItems), bp = [];
+    if (budget.constant > 0) bp.push(`Const: ~${formatTok(budget.constant)}`);
+    if (budget.keyword > 0) bp.push(`Key: ~${formatTok(budget.keyword)}`);
+    $('#cr_token_budget').toggleClass('cr-hidden', !bp.length).text(bp.length ? `${bp.join(' · ')} tok` : '');
+    $('#cr_phase_note').text(uiState.tab === 'chat' ? (s.enabled ? (ck ? 'Final Active Mix' : 'Open a Chat') : 'Disabled') : uiState.tab === 'scenario' ? 'Global Baseline' : loreBook ? 'Lorebook Quick Access | Read Only' : 'Live Sync').toggleClass('is-live', Boolean(s.enabled));
 
     const isChatCtx = getTargetScopeForEdits() === 'chat';
     const full = rawItems.filter(it => (!ql || it.name.toLowerCase().includes(ql) || it.key.toLowerCase().includes(ql)) && (uiState.filter === 'all' || (uiState.filter === 'enabled' ? it.entry.cfg.enabled : !it.entry.cfg.enabled))).sort((a, b) => (getSortRank(a.entry, isChatCtx) - getSortRank(b.entry, isChatCtx)) || a.name.localeCompare(b.name));
@@ -1136,26 +975,31 @@ function renderRecallerPanel() {
 
     if (uiState.viewMode === 'gallery') {
         const allTextLore = Boolean(loreBook) && list.every(it => !s.loreImages?.[it.key]);
-        $body.html(`<div class="cr-gallery-grid${allTextLore ? ' is-lore-text-grid' : ''}">${list.map(({ kind, key, name, bookName, rawEntry, entry }) => {
+        $body.html(`<div class="cr-gallery-grid${allTextLore ? ' is-lore-text-grid' : ''}">${list.map(({ kind, key, name, rawEntry, entry }) => {
             const cfg = entry.cfg, st = cfg.enabled ? 'is-enabled' : 'is-disabled', sc = getSourceClass(entry.source), sa = getItemColorStyle(entry) ? ` style="${escapeHtml(getItemColorStyle(entry))}"` : '';
-            const srcC = isChatCtx ? (entry.source === 'scenario' ? '<span class="cr-gallery-chip is-scenario">Scen</span>' : entry.source === 'preset' ? '<span class="cr-gallery-chip is-preset">Prs</span>' : entry.source === 'override' ? '<span class="cr-gallery-chip is-override">Ovr</span>' : '') : '';
-            const ico = kind === 'lore' ? getLorebookIcon(bookName) : '', typC = kind === 'lore' ? `<span class="cr-gallery-chip">${escapeHtml(ico)}</span>` : '';
+            let srcC = '';
+            if (isChatCtx) {
+                if (entry.source === 'chat' && cfg.enabled) srcC = '<span class="cr-gallery-chip is-chat">Chat</span>';
+                else if (entry.source === 'scenario') srcC = '<span class="cr-gallery-chip is-scenario">Scenario</span>';
+                else if (entry.source === 'preset') srcC = '<span class="cr-gallery-chip is-preset">Preset</span>';
+                else if (entry.source === 'override') srcC = '<span class="cr-gallery-chip is-override">Overwritten</span>';
+            }
             const curC = (kind === 'char' && key === activeAv) ? '<span class="cr-gallery-chip">Current</span>' : '';
             const customImg = kind === 'lore' ? s.loreImages?.[key] : null;
             if (kind === 'lore' && !customImg) {
                 const snip = String(rawEntry?.key?.length ? `Keys: ${rawEntry.key.join(', ')}` : (rawEntry?.content || '')).trim().replace(/\s+/g, ' ').slice(0, 70);
-                return `<div class="cr-gallery-card is-lore-compact ${st} ${sc}"${sa} data-kind="${kind}" data-key="${escapeHtml(key)}"><div class="cr-gallery-dot"></div><button type="button" class="cr-gallery-gear"><i class="fa-solid fa-gear"></i></button><div class="cr-lore-compact-head"><span class="cr-lore-compact-title">${escapeHtml(ico)} ${escapeHtml(name)}</span></div>${snip ? `<div class="cr-lore-compact-sub">${escapeHtml(snip)}</div>` : ''}<div class="cr-gallery-meta">${cfg.enabled ? `<span class="cr-gallery-chip">${escapeHtml(buildPosChipText(cfg))}</span>` : ''}${srcC}</div></div>`;
+                return `<div class="cr-gallery-card is-lore-compact ${st} ${sc}"${sa} data-kind="${kind}" data-key="${escapeHtml(key)}"><div class="cr-gallery-dot"></div><button type="button" class="cr-gallery-gear"><i class="fa-solid fa-gear"></i></button><div class="cr-lore-compact-head"><span class="cr-lore-compact-title">${escapeHtml(name)}</span></div>${snip ? `<div class="cr-lore-compact-sub">${escapeHtml(snip)}</div>` : ''}<div class="cr-gallery-meta">${cfg.enabled ? buildPosChipHtml(cfg) : ''}${srcC}</div></div>`;
             }
             const media = kind === 'char' ? buildAvatarImgHtml(ctx, key, name) : `<img src="${escapeHtml(customImg)}" alt="${escapeHtml(name)}" loading="lazy" decoding="async" draggable="false" onerror="this.style.visibility='hidden'" />`;
-            return `<div class="cr-gallery-card ${st} ${sc}"${sa} data-kind="${kind}" data-key="${escapeHtml(key)}">${media}<div class="cr-gallery-dot"></div><button type="button" class="cr-gallery-gear"><i class="fa-solid fa-gear"></i></button><div class="cr-gallery-overlay"><div class="cr-gallery-name">${escapeHtml(name)}</div><div class="cr-gallery-meta">${cfg.enabled ? `<span class="cr-gallery-chip">${escapeHtml(buildPosChipText(cfg))}</span>` : ''}${srcC}${typC}${curC}</div></div></div>`;
+            return `<div class="cr-gallery-card ${st} ${sc}"${sa} data-kind="${kind}" data-key="${escapeHtml(key)}">${media}<div class="cr-gallery-dot"></div><button type="button" class="cr-gallery-gear"><i class="fa-solid fa-gear"></i></button><div class="cr-gallery-overlay"><div class="cr-gallery-name">${escapeHtml(name)}</div><div class="cr-gallery-meta">${cfg.enabled ? buildPosChipHtml(cfg) : ''}${srcC}${curC}</div></div></div>`;
         }).join('')}</div>`);
         return;
     }
 
-    $body.html(list.map(({ kind, key, name, bookName, entry }) => {
+    $body.html(list.map(({ kind, key, name, entry }) => {
         const cfg = entry.cfg, st = cfg.enabled ? 'is-enabled' : 'is-disabled', sc = getSourceClass(entry.source), sa = getItemColorStyle(entry) ? ` style="${escapeHtml(getItemColorStyle(entry))}"` : '';
         const customImg = kind === 'lore' ? s.loreImages?.[key] : null;
-        const thumb = kind === 'char' ? buildAvatarImgHtml(ctx, key, name) : customImg ? `<img src="${escapeHtml(customImg)}" alt="${escapeHtml(name)}" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'" />` : `<div class="cr-lore-list-placeholder">${escapeHtml(getLorebookIcon(bookName))}</div>`;
+        const thumb = kind === 'char' ? buildAvatarImgHtml(ctx, key, name) : customImg ? `<img src="${escapeHtml(customImg)}" alt="${escapeHtml(name)}" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'" />` : '<div class="cr-lore-list-placeholder"><i class="fa-regular fa-file-lines"></i></div>';
         return `<div class="cr-card-row ${st} ${sc}"${sa} data-kind="${kind}" data-key="${escapeHtml(key)}"><div class="cr-avatar-wrap">${thumb}</div><div class="cr-card-main"><div class="cr-card-top"><div class="cr-name-wrap"><span class="cr-char-name" title="${escapeHtml(key)}">${escapeHtml(name)}</span><span class="cr-tags-slot" style="display:flex;gap:4px;">${buildSourceTagHtml(entry, kind === 'char' && key === activeAv, kind === 'lore')}</span><span class="cr-tok-chip">~${formatTok(getItemTokenEstimate(kind, key, cfg))}t</span></div><div class="cr-toggle-group"><button type="button" class="cr-reset-override-btn${canResetItem(entry) ? '' : ' cr-hidden'}" data-action="reset-override">↺</button><button type="button" class="cr-state-btn cr-btn-enabled" data-action="enable">Enabled</button><button type="button" class="cr-state-btn cr-btn-disabled" data-action="disable">Disabled</button></div></div>${buildOverridingSourcesHtml(entry)}${buildControlsHtml(cfg, kind)}</div></div>`;
     }).join(''));
     autoSizeAllSelects($body);
@@ -1209,11 +1053,11 @@ function ensureUI() {
     const handles = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].map(d => `<div class="cr-resize-handle cr-resize-${d}" data-dir="${d}"></div>`).join('');
     $('html').append(`
         <div id="cr_floating_panel" role="dialog" aria-label="Character Recaller">${handles}
-            <div id="cr_header" class="cr-header"><div class="cr-title-wrap"><i class="fa-solid fa-users cr-title-icon"></i><span class="cr-title">Character Recaller</span><span class="cr-version-badge">v3.0</span></div><div class="cr-header-actions"><button type="button" id="cr_theme_toggle_btn" class="cr-icon-btn" title="Settings"><i class="fa-solid fa-gear"></i></button><button type="button" id="cr_close_btn" class="cr-icon-btn cr-close-btn">✕</button></div></div>
+            <div id="cr_header" class="cr-header"><div class="cr-title-wrap"><i class="fa-solid fa-users cr-title-icon"></i><span class="cr-title">Character Recaller</span><span class="cr-version-badge">v3.1</span></div><div class="cr-header-actions"><button type="button" id="cr_theme_toggle_btn" class="cr-icon-btn" title="Settings"><i class="fa-solid fa-gear"></i></button><button type="button" id="cr_close_btn" class="cr-icon-btn cr-close-btn">✕</button></div></div>
             <div id="cr_tabs" class="cr-tabs"></div>
             <div id="cr_lazy_banner" class="cr-lazy-banner cr-hidden">⚠ <code>lazyLoadCharacters: true</code> detected — active cards are prefetched on-demand before generation, though setting it to <code>false</code> in <code>config.yaml</code> is recommended for instant inline macros.</div>
             <div id="cr_context_bar" class="cr-context-bar"><div class="cr-context-info"><span id="cr_context_label" class="cr-context-label"></span><span id="cr_context_value" class="cr-context-value"></span></div><div style="display:flex;align-items:center;gap:6px;"><span id="cr_token_budget" class="cr-token-budget cr-hidden"></span><span id="cr_phase_note" class="cr-phase-note"></span></div></div>
-            <div id="cr_lore_scope_bar" class="cr-lore-scope-bar cr-hidden"><div style="display:flex;align-items:center;gap:6px;"><span style="color:var(--cr-muted);font-weight:600;">Target:</span><button type="button" class="cr-pill-btn cr-active" data-lore-scope="chat">This Chat</button><button type="button" class="cr-pill-btn" data-lore-scope="scenario">This Scenario</button></div><button type="button" id="cr_lore_icon_edit" class="cr-pill-btn">Icon: <span id="cr_lore_icon_btn">📖</span></button></div>
+            <div id="cr_lore_scope_bar" class="cr-lore-scope-bar cr-hidden"><div style="display:flex;align-items:center;gap:6px;"><span style="color:var(--cr-muted);font-weight:600;">Target:</span><button type="button" class="cr-pill-btn cr-active" data-lore-scope="chat">This Chat</button><button type="button" class="cr-pill-btn" data-lore-scope="scenario">This Scenario</button></div><button type="button" id="cr_lore_icon_edit" class="cr-pill-btn">Tab Icon: <span id="cr_lore_icon_btn">📖</span></button></div>
             <div id="cr_preset_strip" class="cr-preset-strip cr-hidden"></div>
             <div id="cr_preset_toolbar" class="cr-preset-toolbar cr-hidden"><input id="cr_preset_search" class="cr-search" type="search" placeholder="Search presets..." /><select id="cr_preset_char_filter" class="cr-preset-char-filter"><option value="">All characters</option></select><button type="button" id="cr_preset_filter_clear" class="cr-pill-btn cr-hidden">✕</button></div>
             <div id="cr_preset_edit_bar" class="cr-preset-edit-bar cr-hidden"><button type="button" id="cr_preset_back" class="cr-pill-btn"><i class="fa-solid fa-arrow-left"></i>&nbsp; Presets</button><span id="cr_preset_edit_name" class="cr-preset-edit-name"></span><button type="button" id="cr_preset_details_active" class="cr-pill-btn"><i class="fa-solid fa-pen"></i> Details</button><button type="button" id="cr_preset_delete_active" class="cr-pill-btn cr-danger-btn"><i class="fa-solid fa-trash"></i> Delete</button></div>
@@ -1230,7 +1074,8 @@ function ensureUI() {
     $('#cr_close_btn').on('click', closeRecallerPanel); $('#cr_macros_btn').on('click', openMacrosModal); $('#cr_macros_close').on('click', closeMacrosModal);
     $('#cr_macros_modal').on('click', '.cr-copy-btn', function () { navigator.clipboard?.writeText(String($(this).attr('data-copy') ?? '')).then(() => { const $i = $(this).find('i'); $i.removeClass('fa-regular fa-copy').addClass('fa-solid fa-check'); setTimeout(() => $i.removeClass('fa-solid fa-check').addClass('fa-regular fa-copy'), 1100); }).catch(() => {}); });
     const submitDlg = () => { const cb = inlineDialogCallback, v = String($('#cr_dlg_input').val() ?? '').trim(); closeInlineDialog(); if (cb) cb(v); };
-    $('#cr_dlg_cancel').on('click', closeInlineDialog); $('#cr_dlg_ok').on('click', submitDlg); $('#cr_dlg_input').on('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitDlg(); } else if (e.key === 'Escape') { e.preventDefault(); closeInlineDialog(); } });
+    $('#cr_dlg_cancel').on('click', closeInlineDialog); $('#cr_dlg_ok').on('click', submitDlg);
+    $('#cr_dlg_input').on('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitDlg(); } else if (e.key === 'Escape') { e.preventDefault(); closeInlineDialog(); } });
     $('#cr_theme_toggle_btn').on('click', () => { uiState.showTheme = !uiState.showTheme; renderRecallerPanel(); });
 
     const confirmUnpin = b => openInlineDialog({ title: 'Remove Lorebook Tab', message: `Remove "${b}" and forget all saved selections, overrides, custom images, and icon settings for it across all chats and scenarios?`, confirmLabel: 'Remove & Clear', danger: true, onConfirm: () => { purgeLorebookData(b); if (uiState.tab === `lore:${b}`) uiState.tab = 'chat'; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); } });
@@ -1252,7 +1097,7 @@ function ensureUI() {
     $('#cr_preset_strip').on('click', '[data-strip-preset]', function () { const k = getCurrentChatKey(); if (k) { togglePresetLink('chat', k, String($(this).attr('data-strip-preset'))); renderRecallerPanel(); } });
     $('#cr_body').on('click', '[data-preset-density]', function () { getSettings().presetDensity = String($(this).attr('data-preset-density')); SillyTavern.getContext().saveSettingsDebounced(); renderPresetsOverview($('#cr_body'), SillyTavern.getContext(), getSettings()); });
     $('#cr_body').on('click', '[data-preset-desc-toggle]', function () { const id = String($(this).attr('data-preset-desc-toggle')); if (expandedPresetDescs.has(id)) expandedPresetDescs.delete(id); else expandedPresetDescs.add(id); const $b = $(this).siblings('.cr-preset-desc-body'), exp = expandedPresetDescs.has(id); $b.toggleClass('is-expanded', exp).toggleClass('is-clamped', !exp); $(this).text(exp ? 'Show less' : 'Show more'); });
-    $('#cr_body').on('click', '#cr_preset_create_btn', () => { const s = getSettings(); s.presets.push({ id: `preset_${Date.now()}_${Math.floor(Math.random() * 1e3)}`, name: getUniqueName('Group Preset', s.presets.map(p => p.name), 'Group Preset'), color: pickRandomPresetColor(), description: '', customImage: '', entries: {} }); SillyTavern.getContext().saveSettingsDebounced(); renderRecallerPanel(); });
+    $('#cr_body').on('click', '#cr_preset_create_btn', () => { const s = getSettings(); s.presets.push({ id: `preset_${Date.now()}_${Math.floor(Math.random() * 1e3)}`, name: getUniqueName('Group Preset', s.presets.map(p => p.name), 'Group Preset'), color: pickRandomPresetColor(), titleColor: '', chatBtnColor: '', scenBtnColor: '', showcaseImageMode: 'banner', compactImageMode: 'background', description: '', customImage: '', entries: {} }); SillyTavern.getContext().saveSettingsDebounced(); renderRecallerPanel(); });
     const delPreset = (p, ex = false) => openInlineDialog({ title: 'Delete Preset', message: `Delete "${p.name}" and unlink it everywhere?`, confirmLabel: 'Delete', danger: true, onConfirm: () => { const s = getSettings(); deleteUploadedFileIfOwned(p.customImage); s.presets = s.presets.filter(x => x.id !== p.id); purgePresetLinks(p.id); if (ex || uiState.editingPresetId === p.id) uiState.editingPresetId = null; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); } });
     $('#cr_body').on('click', '[data-preset-action]', function () {
         const id = String($(this).closest('.cr-preset-card').attr('data-preset-id')), a = String($(this).attr('data-preset-action')), p = getSettings().presets.find(x => x.id === id); if (!p) return;
@@ -1353,17 +1198,12 @@ function ensureUI() {
 function registerSlashCommands() {
     if (slashRegistered) return; const ctx = globalThis.SillyTavern?.getContext?.(); if (!ctx) return;
     const h = (_a, v) => { const a = String(v ?? '').trim().toLowerCase(); if (a === 'open' || a === 'show') openRecallerPanel(); else if (a === 'close' || a === 'hide') closeRecallerPanel(); else toggleRecallerPanel(); return ''; };
-    try {
-        if (ctx.SlashCommandParser?.addCommandObject && ctx.SlashCommand?.fromProps) { ctx.SlashCommandParser.addCommandObject(ctx.SlashCommand.fromProps({ name: 'recaller', callback: h, helpString: 'Opens, closes, or toggles Character Recaller.' })); slashRegistered = true; }
-        else if (typeof ctx.registerSlashCommand === 'function') { ctx.registerSlashCommand('recaller', h, [], 'Opens, closes, or toggles Character Recaller.'); slashRegistered = true; }
-    } catch {}
+    try { if (ctx.SlashCommandParser?.addCommandObject && ctx.SlashCommand?.fromProps) { ctx.SlashCommandParser.addCommandObject(ctx.SlashCommand.fromProps({ name: 'recaller', callback: h, helpString: 'Opens, closes, or toggles Character Recaller.' })); slashRegistered = true; } else if (typeof ctx.registerSlashCommand === 'function') { ctx.registerSlashCommand('recaller', h, [], 'Opens, closes, or toggles Character Recaller.'); slashRegistered = true; } } catch {}
 }
-
 function addWandMenuButton() {
     if (!$('#extensionsMenu').length || $('#cr_wand_btn').length) return;
     const $item = $(`<div id="cr_wand_btn" class="list-group-item flex-container flexGap5" title="Open Character Recaller"><div class="fa-solid fa-users extensionsMenuExtensionButton"></div><span>Character Recaller</span></div>`);
-    $item.on('click', () => { $('#extensionsMenu').hide(); toggleRecallerPanel(); });
-    $('#extensionsMenu').append($item);
+    $item.on('click', () => { $('#extensionsMenu').hide(); toggleRecallerPanel(); }); $('#extensionsMenu').append($item);
 }
 
 jQuery(() => {
