@@ -4,6 +4,26 @@ All notable changes to **Character Recaller** (a SillyTavern 1.15+ / 1.19.1+ thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.0.0
+
+### Added
+- **Live Token Budget Visibility:** Displays an approximate token total split by **`Const: ~X · Key: ~Y tok`** in the top bar (cached for instant updates), plus per-item `~Xt` chips in List view and Popovers.
+- **Strategy Indicators on Cards:** Position chips now show `•` for **Constant** and `K` for **Keyword** so you can tell which cards inject every turn without opening `⚙`.
+- **Sub-Tabbed Settings (`General` | `Macros & Combos` | `Appearance & Data`):** Eliminates the long vertical scroll inside `⚙ Settings`.
+- **Solid Dark / No Blur Mode:** One-click readability & performance toggle inside `Appearance & Data` that eliminates background chat text bleeding through panels and descriptions when blur is disabled.
+- **Showcase Presets Overhaul:** Uniform card heights with bottom-aligned buttons, optional `16:6` banner headers with gradient fade and title/count overlay, single-row avatar strips with `+N` overflow pills, crisp readable expandable Markdown descriptions (**`Show more` / `Show less`**), **`Compact | Showcase`** density toggle, and explicit link/unlink hover tooltips.
+- **Export / Import Backup (JSON):** Export and safely import **Presets** and **Saved Custom Combos** (with automatic duplicate-name deduplication) independently of `settings.json`.
+- **Read-Only On-Demand `lazyLoadCharacters` Support:** Automatically prefetches stubbed cards via `/api/characters/get` into an in-memory cache before prompt generation (never mutates files or `ctx.characters`), with a subtle warning banner if unloaded stubs remain.
+
+### Changed
+- Renamed **`Card Selection`** on preset cards to non-wrapping **`Cards`**.
+- Image-less Lorebook entries in Gallery view now render as **compact horizontal tiles** with a keyword/snippet preview instead of tall empty portrait boxes.
+- Pressing **`Esc`** inside `⚙ Settings` now returns to your active tab first before closing the panel.
+
+### Fixed
+- Built in the `<html>` mount + `visualViewport` fixed-panel positioning fix for mobile/UI-shell compatibility (e.g. RedBird Tools).
+- Prevented long inline combo macros inside the **Macros Cheatsheet** from wrapping awkwardly mid-macro.
+
 ## v2.5.0
 
 ### Added
