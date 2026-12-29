@@ -897,3 +897,474 @@ animation: crPopCenter 0.16s cubic-bezier(0.2, 0.85, 0.3, 1);
 .cr-macros-body {
     min-height: 0;
 }
+
+/* ================= v3.0.0 Upgrades ================= */
+
+/* Solid Dark / No-Blur readability mode */
+#cr_floating_panel.is-solid,
+#cr_card_popover.is-solid,
+#cr_active_list_popover.is-solid,
+#cr_macros_modal.is-solid,
+#cr_preset_editor_modal.is-solid,
+#cr_lore_picker_modal.is-solid,
+#cr_inline_dialog.is-solid {
+    background: rgb(12, 13, 18) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+#cr_floating_panel.is-solid .cr-preset-card,
+#cr_floating_panel.is-solid .cr-card-row,
+#cr_floating_panel.is-solid .cr-theme-section {
+    background: rgb(20, 22, 30) !important;
+}
+
+/* Settings Sub-Tabs */
+.cr-settings-subtabs {
+    display: flex;
+    gap: 4px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Token budget pill */
+.cr-token-budget {
+    font-size: 0.85em;
+    color: var(--cr-muted, rgb(176, 176, 176));
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+    padding: 1px 8px;
+    white-space: nowrap;
+}
+
+.cr-tok-chip {
+    font-size: 0.68em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--cr-muted, rgb(176, 176, 176));
+    white-space: nowrap;
+}
+
+.cr-lazy-banner {
+    padding: 6px 14px;
+    font-size: 0.78em;
+    color: #ffd089;
+    background: rgba(245, 176, 65, 0.12);
+    border-bottom: 1px solid rgba(245, 176, 65, 0.35);
+}
+
+/* Aesthetic Uniform Showcase Preset Cards */
+.cr-preset-grid {
+    align-items: stretch !important;
+}
+
+.cr-preset-card {
+    height: 100%;
+    padding: 0 !important;
+    overflow: hidden;
+    gap: 0 !important;
+    background: rgba(16, 18, 25, 0.92);
+    border-top: 3px solid var(--cr-item-color, var(--cr-src-preset, #b06cff));
+}
+
+.cr-preset-card-banner {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 6;
+    overflow: hidden;
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.cr-preset-card-banner img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.cr-preset-card-banner::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to top, rgba(16, 18, 25, 0.98) 0%, rgba(16, 18, 25, 0.3) 55%, transparent 100%);
+}
+
+.cr-preset-banner-overlay {
+    position: absolute;
+    inset: auto 12px 8px 12px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cr-preset-inner {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 10px;
+    padding: 12px;
+}
+
+.cr-preset-count {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 0.72em !important;
+    font-weight: 700;
+    color: var(--cr-item-color, var(--cr-src-preset, #b06cff)) !important;
+    border: 1px solid color-mix(in srgb, var(--cr-item-color, var(--cr-src-preset, #b06cff)) 50%, transparent);
+    background: color-mix(in srgb, var(--cr-item-color, var(--cr-src-preset, #b06cff)) 14%, rgba(12, 14, 18, 0.85));
+}
+
+.cr-preset-avatar-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cr-preset-strip-avatar {
+    width: 44px;
+    height: 62px;
+    border-radius: 6px;
+    object-fit: cover;
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    background: rgba(0, 0, 0, 0.4);
+    flex-shrink: 0;
+}
+
+.cr-preset-overflow-pill {
+    min-width: 38px;
+    height: 62px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.84em;
+    font-weight: 700;
+    color: var(--cr-item-color, var(--cr-src-preset, #b06cff));
+    border: 1.5px dashed color-mix(in srgb, var(--cr-item-color, var(--cr-src-preset, #b06cff)) 60%, transparent);
+    background: color-mix(in srgb, var(--cr-item-color, var(--cr-src-preset, #b06cff)) 12%, transparent);
+    flex-shrink: 0;
+}
+
+.cr-preset-desc-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cr-preset-desc-body {
+    font-size: 0.88em;
+    line-height: 1.48;
+    color: #eef0f7;
+    max-height: 122px;
+    overflow: hidden;
+    position: relative;
+}
+
+.cr-preset-desc-body.is-clamped {
+    -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+}
+
+.cr-preset-desc-body.is-expanded {
+    max-height: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+.cr-preset-desc-body blockquote {
+    border-left-color: var(--cr-item-color, var(--cr-src-preset, #b06cff)) !important;
+    color: #cfd4e2 !important;
+}
+
+.cr-preset-desc-more {
+    align-self: flex-start;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--cr-item-color, #9ec5fe);
+    font-size: 0.78em;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.cr-preset-desc-more:hover {
+    text-decoration: underline;
+}
+
+.cr-preset-actions {
+    margin-top: auto;
+    padding-top: 4px;
+}
+
+.cr-preset-card-sel-btn {
+    white-space: nowrap !important;
+    flex: 1;
+    justify-content: center;
+}
+
+/* Compact horizontal tiles for image-less Lorebook entries */
+.cr-gallery-grid.is-lore-text-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(220px, 90vw), 1fr));
+    gap: 8px;
+}
+
+.cr-gallery-card.is-lore-compact {
+    aspect-ratio: auto !important;
+    min-height: 76px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    background: rgba(18, 20, 28, 0.92);
+}
+
+.cr-gallery-card.is-lore-compact .cr-gallery-dot {
+    top: 10px;
+    left: 10px;
+}
+
+.cr-lore-compact-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 16px;
+    padding-right: 26px;
+}
+
+.cr-gallery-card.is-disabled.is-lore-compact .cr-lore-compact-head,
+.cr-gallery-card.is-disabled.is-lore-compact .cr-lore-compact-sub {
+    opacity: 0.5;
+}
+
+.cr-lore-compact-title {
+    font-size: 0.88em;
+    font-weight: 700;
+    color: #eef0f7;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cr-lore-compact-sub {
+    font-size: 0.72em;
+    color: var(--cr-muted, rgb(176, 176, 176));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Cleaner non-overlapping Macros Cheatsheet rows */
+.cr-macro-example {
+    flex-wrap: wrap;
+}
+
+.cr-macro-example code {
+    white-space: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+}
+
+/* ================= v3.1.0 Upgrades ================= */
+
+/* Color-coded strategy chips (blue = Constant, green = Keyword) */
+.cr-gallery-chip.is-const {
+    color: #9ec5fe;
+    border-color: rgba(77, 158, 255, 0.55);
+    background: rgba(77, 158, 255, 0.16);
+}
+
+.cr-gallery-chip.is-key {
+    color: #86f0b0;
+    border-color: rgba(76, 175, 125, 0.55);
+    background: rgba(76, 175, 125, 0.18);
+}
+
+/* Fenced code blocks inside Markdown descriptions */
+.cr-md pre {
+    margin: 5px 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    overflow-x: auto;
+    white-space: pre-wrap;
+}
+
+.cr-md pre code {
+    padding: 0;
+    background: transparent;
+}
+
+/* Preset background image mode (works in both Showcase & Compact) */
+.cr-preset-card {
+    position: relative;
+}
+
+.cr-preset-card.has-bg-image .cr-preset-bg {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+}
+
+.cr-preset-card.has-bg-image .cr-preset-bg img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    opacity: 0.28;
+}
+
+.cr-preset-card.has-bg-image .cr-preset-bg::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom, rgba(12, 14, 20, 0.62) 0%, rgba(12, 14, 20, 0.88) 100%);
+}
+
+.cr-preset-card > .cr-preset-inner {
+    position: relative;
+    z-index: 1;
+}
+
+/* Custom preset title color */
+.cr-preset-name {
+    color: var(--cr-preset-title-color, var(--cr-default-preset-title, #eef0f7));
+}
+
+/* Adaptive Preset Avatar Grids */
+.cr-preset-avatar-grid {
+    display: grid;
+    gap: 6px;
+    width: 100%;
+}
+
+.cr-preset-avatar-grid.cols-1 {
+    grid-template-columns: minmax(0, 160px);
+    justify-content: center;
+}
+
+.cr-preset-avatar-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cr-preset-avatar-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cr-preset-avatar-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.cr-preset-grid-thumb {
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    max-height: 150px;
+    border-radius: 6px;
+    object-fit: cover;
+    display: block;
+    border: 1.5px solid rgba(255, 255, 255, 0.16);
+    background: rgba(0, 0, 0, 0.4);
+}
+
+.cr-preset-avatar-grid.is-single-row .cr-preset-grid-thumb {
+    max-height: 86px;
+}
+
+.cr-preset-avatar-grid.is-compact-row .cr-preset-grid-thumb {
+    max-height: 70px;
+}
+
+.cr-preset-overflow-tile {
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    max-height: 150px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.95em;
+    font-weight: 700;
+    color: var(--cr-item-color, var(--cr-src-preset, #b06cff));
+    border: 1.5px dashed color-mix(in srgb, var(--cr-item-color, var(--cr-src-preset, #b06cff)) 62%, transparent);
+    background: color-mix(in srgb, var(--cr-item-color, var(--cr-src-preset, #b06cff)) 14%, transparent);
+}
+
+.cr-preset-avatar-grid.is-single-row .cr-preset-overflow-tile { max-height: 86px; }
+.cr-preset-avatar-grid.is-compact-row .cr-preset-overflow-tile { max-height: 70px; }
+
+/* Two-row Preset footer + harmonized Chat/Scenario activation colors */
+.cr-preset-footer {
+    margin-top: auto;
+    padding-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cr-preset-row-manage,
+.cr-preset-row-activate {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: nowrap;
+}
+
+.cr-preset-activate-label {
+    font-size: 0.74em;
+    font-weight: 600;
+    color: var(--cr-muted, rgb(176, 176, 176));
+    white-space: nowrap;
+    margin-right: 2px;
+}
+
+.cr-preset-row-activate .cr-pill-btn {
+    flex: 1;
+    justify-content: center;
+    height: 28px;
+}
+
+.cr-pill-btn.cr-act-chat {
+    border-color: color-mix(in srgb, var(--cr-chat-btn-color, color-mix(in srgb, var(--cr-item-color) 65%, white)) 55%, transparent);
+    color: var(--cr-chat-btn-color, color-mix(in srgb, var(--cr-item-color) 65%, white));
+}
+
+.cr-pill-btn.cr-act-chat:hover:not(:disabled) {
+    border-color: var(--cr-chat-btn-color, color-mix(in srgb, var(--cr-item-color) 65%, white));
+    color: #ffffff;
+    background: color-mix(in srgb, var(--cr-chat-btn-color, color-mix(in srgb, var(--cr-item-color) 65%, white)) 20%, transparent);
+}
+
+.cr-pill-btn.cr-act-chat.cr-active {
+    color: #101218;
+    font-weight: 700;
+    border-color: var(--cr-chat-btn-color, color-mix(in srgb, var(--cr-item-color) 60%, white));
+    background: var(--cr-chat-btn-color, color-mix(in srgb, var(--cr-item-color) 60%, white));
+}
+
+.cr-pill-btn.cr-act-scen {
+    border-color: color-mix(in srgb, var(--cr-scen-btn-color, color-mix(in srgb, var(--cr-item-color) 65%, black)) 85%, rgba(255, 255, 255, 0.25));
+    color: var(--cr-scen-btn-color, color-mix(in srgb, var(--cr-item-color) 80%, #999));
+}
+
+.cr-pill-btn.cr-act-scen:hover:not(:disabled) {
+    border-color: var(--cr-scen-btn-color, var(--cr-item-color));
+    color: #ffffff;
+    background: color-mix(in srgb, var(--cr-scen-btn-color, color-mix(in srgb, var(--cr-item-color) 55%, black)) 45%, transparent);
+}
+
+.cr-pill-btn.cr-act-scen.cr-active {
+    color: #ffffff;
+    font-weight: 700;
+    border-color: var(--cr-scen-btn-color, color-mix(in srgb, var(--cr-item-color) 58%, black));
+    background: var(--cr-scen-btn-color, color-mix(in srgb, var(--cr-item-color) 58%, black));
+}
+
+/* Preset modal compact 2-column color grid */
+.cr-pe-color-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px;
+}

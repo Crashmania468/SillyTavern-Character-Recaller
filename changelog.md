@@ -4,6 +4,41 @@ All notable changes to **Character Recaller** (a SillyTavern 1.15+ / 1.19.1+ thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.1.0
+
+### Added
+- **Adaptive Preset Avatar Grids:** Showcase presets without a description now dynamically scale portraits and expand up to 2 balanced rows (1–3 big portraits, 2×2 for 4 cards, 2×3 for 5–6, 2×4 for 7–8 / 7 + `+N` for 9+) to eliminate empty space.
+- **Per-Preset Color Controls:** Customize **Title Color**, **Chat Button Color**, and **Scenario Button Color** individually inside `Edit Preset` (`✎`), plus a global **Preset Title Color (default)** inside `⚙ → Appearance & Data` for light-theme users.
+- **Separate Showcase & Compact Image Modes:** Configure **Showcase** (`None` | `Banner` | `Background`) and **Compact** (`None` | `Background`) independently per preset inside `Edit Preset`.
+- **Fenced Code Blocks (` ``` `):** Added multi-line code block support to Markdown preset descriptions alongside inline backtick code.
+
+### Changed
+- **Color-Coded Strategy + Position Chips:** Replaced `•` / `K` with **`🔵 ↓ Char`** (blue chip for **Constant**) and **`🟢 ↓ Char`** (green chip for **Keyword**).
+- **Full-Word Source Badges:** Added green **`Chat`** badges on Chat-enabled cards and renamed **`Scen` → `Scenario`**, **`Prs` → `Preset`**, and **`Ovr` → `Overwritten`**.
+- **Two-Row Preset Card Footer:** Separated management (`Cards` | `✎` | `🗑`) from activation (`Activate: Chat | Scenario`), with `Chat` defaulting to a lighter shade and `Scenario` to a darker shade of the preset's own color so buttons harmonize instead of clashing.
+- **Cleaner Labels:** Renamed to **`Solid Dark Mode (no blur)`**, **`Lorebook Quick Access | Read Only`**, **`Final Active Mix`**, **`Global Baseline`**, and **`Live Sync`**.
+- **Tab-Only Lorebook Icon:** Custom Lorebook emojis now stay strictly on the tab bar / picker / `Tab Icon:` button rather than repeating on every entry card, list placeholder, or active-cast row.
+
+## v3.0.0
+
+### Added
+- **Live Token Budget Visibility:** Displays an approximate token total split by **`Const: ~X · Key: ~Y tok`** in the top bar (cached for instant updates), plus per-item `~Xt` chips in List view and Popovers.
+- **Strategy Indicators on Cards:** Position chips now show `•` for **Constant** and `K` for **Keyword** so you can tell which cards inject every turn without opening `⚙`.
+- **Sub-Tabbed Settings (`General` | `Macros & Combos` | `Appearance & Data`):** Eliminates the long vertical scroll inside `⚙ Settings`.
+- **Solid Dark / No Blur Mode:** One-click readability & performance toggle inside `Appearance & Data` that eliminates background chat text bleeding through panels and descriptions when blur is disabled.
+- **Showcase Presets Overhaul:** Uniform card heights with bottom-aligned buttons, optional `16:6` banner headers with gradient fade and title/count overlay, single-row avatar strips with `+N` overflow pills, crisp readable expandable Markdown descriptions (**`Show more` / `Show less`**), **`Compact | Showcase`** density toggle, and explicit link/unlink hover tooltips.
+- **Export / Import Backup (JSON):** Export and safely import **Presets** and **Saved Custom Combos** (with automatic duplicate-name deduplication) independently of `settings.json`.
+- **Read-Only On-Demand `lazyLoadCharacters` Support:** Automatically prefetches stubbed cards via `/api/characters/get` into an in-memory cache before prompt generation (never mutates files or `ctx.characters`), with a subtle warning banner if unloaded stubs remain.
+
+### Changed
+- Renamed **`Card Selection`** on preset cards to non-wrapping **`Cards`**.
+- Image-less Lorebook entries in Gallery view now render as **compact horizontal tiles** with a keyword/snippet preview instead of tall empty portrait boxes.
+- Pressing **`Esc`** inside `⚙ Settings` now returns to your active tab first before closing the panel.
+
+### Fixed
+- Built in the `<html>` mount + `visualViewport` fixed-panel positioning fix for mobile/UI-shell compatibility (e.g. RedBird Tools).
+- Prevented long inline combo macros inside the **Macros Cheatsheet** from wrapping awkwardly mid-macro.
+
 ## v2.5.0
 
 ### Added
