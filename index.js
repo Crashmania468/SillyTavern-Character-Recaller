@@ -1173,7 +1173,7 @@ function describeMacroField(rawField, s) {
 
 function getMacroContextSources(ctx, s) {
     const sources = [];
-    const note = ctx.chatMetadata?.note_prompt ?? $('#extension_floating_prompt').val?.() ?? '';
+    const note = String($('#extension_floating_prompt').val?.() ?? '').trim() || String(ctx.chatMetadata?.note_prompt ?? '').trim();
     if (String(note).trim()) sources.push({ label: "Author's Note", text: String(note) });
 
     const activeChar = ctx.characterId != null ? ctx.characters?.[ctx.characterId] : null;
