@@ -2756,10 +2756,6 @@ function ensureUI() {
         const macroMap = isLoreTab()
         ? null
         : (needsMacroScan ? detectActiveCardMacros(SillyTavern.getContext(), getSettings()) : lastMacroMap);
-        const needsMacroScan = (p === 'position' || p === 'strategy' || p === 'field');
-        const macroMap = isLoreTab()
-            ? null
-            : (needsMacroScan ? detectActiveCardMacros(SillyTavern.getContext(), getSettings()) : lastMacroMap);
         if (uiState.viewMode === 'gallery') {
             const $c = getVisualCardEl(k, key); if ($c.length) updateCardChips($c, k, key, e, macroMap);
             if ($('#cr_card_popover').hasClass('cr-open') && uiState.popoverItem?.kind === k && uiState.popoverItem?.key === key) {
