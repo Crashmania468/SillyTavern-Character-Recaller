@@ -4,6 +4,24 @@ All notable changes to **Character Recaller** (a SillyTavern 1.15+ / 1.19.1+ thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.2.0
+
+### Added
+- **Context-Aware `Clear Selection` & `Clear All` Buttons:** Appear next to `Macros` in the footer only when the current page has active selections (`This Chat`, `This Scenario`, `Presets` overview, Preset `Cards` editor, and pinned Lorebook tabs). `This Chat` also includes **`Clear All`**, unlinking chat presets and disabling inherited Scenario / Scenario-preset entries for the current chat only without touching global baselines.
+- **Native `Outlet` Placement + Copy Macro Button:** Added **`Outlet`** (`position: 7`) to the Position dropdown for both characters and lorebook entries. Includes an **Outlet Name** input and **Copy Macro** button (`{{outlet::Name}}`) while keeping `Strategy`, `Keywords`, `Order`, and `Trigger %` active via SillyTavern's native Outlet engine.
+- **Smart Amber `Macro Active!` Warning Tag:** Scans Author's Note, active Card fields, Persona, System Prompt, enabled Prompt Manager blocks, and active Lorebooks for `{{card::...}}` and `{{cardfield::...}}` macros. Tags referenced cards with the exact field(s) being pulled (including Saved Custom Combos and `+` combos) unless the card is enabled with **`Outlet`** selected.
+- **Multi-Preset Color Cycling & Adaptive Popover:** Cards enabled in 2+ active presets now smoothly pulse through all their preset colors (border, glow, corner dot, `Preset (N)` chip/badge, and popover in exact sync via `@property --cr-item-color`) and display a scrollable **`Active in N Presets:`** pill list that scales cleanly for 5–10+ presets.
+- **`Hidden` Filter & Hide/Unhide Controls:** Added a **`Hidden`** filter button (`Hidden (N)`) in the toolbar, eye-slash / eye toggle buttons in List rows and Gallery popovers, and an **`Unhide All`** banner inside the `Hidden` view (`hiddenCards` / `hiddenLore`, automatically cleaned up for deleted items).
+- **Updated Live Macros Cheatsheet:** Now includes **`{{outlet::Name}}`**, the **`Macro Active!`** note, and dynamically lists your live **Saved Custom Combos** with one-click copy buttons.
+
+### Changed
+- **Grouped Preset Sorting in `This Chat`:** Preset-sourced cards are now grouped by preset (keeping each preset's color block contiguous) with multi-preset pulsing cards grouped right after single-preset blocks.
+- **Top-Aligned Preset Banner Headers:** Banner-mode preset cards now align their title and card count badge with non-banner cards across the same row.
+- **Accurate `Show more` / `Show less` Overflow Detection:** Replaced character/line count heuristics with real `scrollHeight > clientHeight` measurement after render and resize so `Show more` (and the bottom fade mask) only appear when text genuinely overflows.
+- **Full Native Lorebook Config Inheritance:** Improved `loreRawToConfig()` to copy `Outlet` (`position: 7` + `outletName`), `useProbability: false` → `100%`, `keys`, `insertion_order`, and V2 `extensions.*` placement fallbacks.
+- **Cleaned & Deduplicated `style.css`:** Consolidated duplicate legacy version blocks into a single clean stylesheet without altering layout or mobile fixes.
+- **Updated `manifest.json` & `README.md`:** Synced `homePage` / install URL to `SillyTavern-Character-Recaller` (keeping `"display_name": "Character Recaller"` in ST) and updated documentation for v3.2.0.
+
 ## v3.1.0
 
 ### Added
