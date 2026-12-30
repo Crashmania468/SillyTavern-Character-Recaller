@@ -2728,7 +2728,6 @@ function ensureUI() {
         const visible = items.filter(x => !isItemHidden(x.kind, x.key)), hidden = items.filter(x => isItemHidden(x.kind, x.key));
         $('#cr_hidden_filter_btn').text(hidden.length ? `Hidden (${hidden.length})` : 'Hidden');
         $('#cr_count').text(uiState.filter === 'hidden' ? `${hidden.length} hidden` : `${visible.filter(x => x.entry.cfg.enabled).length} / ${visible.length}`);
-        const bg = computeBudgetSummary(items), bp = [];
         renderTokenBudget(items);
         renderFooterClearActions();
     };
