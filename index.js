@@ -2751,6 +2751,11 @@ function ensureUI() {
             if (ic) $sc.find('.cr-ctrl-combo').html(`<span class="cr-combo-tray-label">Fields:</span>${buildComboPillsHtml(e.cfg.customCombo)}`);
             refreshCounters();
         }
+        if (el.tagName === 'SELECT') autoSizeSelect(el);
+        const needsMacroScan = (p === 'position' || p === 'strategy' || p === 'field');
+        const macroMap = isLoreTab()
+        ? null
+        : (needsMacroScan ? detectActiveCardMacros(SillyTavern.getContext(), getSettings()) : lastMacroMap);
         const needsMacroScan = (p === 'position' || p === 'strategy' || p === 'field');
         const macroMap = isLoreTab()
             ? null
