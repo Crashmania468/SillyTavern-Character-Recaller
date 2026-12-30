@@ -101,7 +101,7 @@ const POSITION_OPTIONS = [
     { value: 'at_depth_system', label: '@D ⚙️ System' },
     { value: 'at_depth_user', label: '@D 👤 User' },
     { value: 'at_depth_assistant', label: '@D 🤖 Assistant' },
-    { value: 'outlet', label: 'Outlet' },
+    { value: 'outlet', label: '➡️ Outlet' },
 ];
 const WI_NUM_TO_POS = {
     0: 'before_char', 1: 'after_char', 2: 'before_an', 3: 'after_an',
@@ -131,7 +131,43 @@ const BASE_FIELD_OPTIONS = [
 
 let macrosRegistered = false, slashRegistered = false, wiHookRegistered = false, inlineDialogCallback = null;
 const activeStack = new Set(), loreBookCache = new Map(), lazyCharCache = new Map(), tokenCache = new Map();
-const expandedPresetDescs = new Set(), registeredPulseClasses = new Set();
+const expandedPresetDescs = new Set(), registeredPulseClasses = new Set(), draftPlacementMap = new Map();
+
+function getDraftKey(kind, key) {
+    const sc = getTargetScopeForEdits();
+    const scopeId = sc === 'presets' ? (uiState.editingPresetId || '') : (sc === 'chat' ? (getCurrentChatKey() || '') : (getCurrentScenarioAvatar() || ''));
+    return `${sc}|${scopeId}|${kind}|${key}`;
+}
+
+async function copyTextWithFallback(text) {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(text); return true; } catch {}
+    }
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return Boolean(ok);
+    } catch { return false; }
+}
+
+function renderTokenBudget(items) {
+    const bg = computeBudgetSummary(items), parts = [];
+    if (bg.constant > 0) parts.push(`<span class="cr-tok-seg is-const">Constant: <b>~${formatTok(bg.constant)}</b></span>`);
+    if (bg.keyword > 0) parts.push(`<span class="cr-tok-seg is-key">Keyword: <b>~${formatTok(bg.keyword)}</b></span>`);
+    $('#cr_token_budget').toggleClass('cr-hidden', !parts.length)
+        .html(parts.length ? `<span class="cr-tok-lbl">Active Tokens:</span>${parts.join('<span class="cr-tok-sep">|</span>')}` : '');
+}
 let lastActiveSTEntries = new Set(), charMapCache = { ref: null, len: -1, byAvatar: new Map() }, lastMacroMap = new Map();
 let searchTimer = null, presetSearchTimer = null;
 
@@ -353,7 +389,7 @@ function clearPulseClasses($el) {
 function applyEntryColorAndPulse($el, entry) {
     if (!$el?.length) return;
     clearPulseClasses($el);
-    if (entry?.source === 'preset' && entry.pulseClass) {
+    if (entry?.source !== 'override' && entry?.pulseClass) {
         $el[0].style.removeProperty('--cr-item-color');
         $el.addClass(`is-multi-preset ${entry.pulseClass}`);
     } else if (entry?.source === 'preset' && entry.sourceColor) {
@@ -831,7 +867,6 @@ function resolveEffectiveChatEntry(av) {
     const s = getSettings(), ck = getCurrentChatKey(), cr = ck ? (s.chats?.[ck]?.[av] || null) : null;
     const bs = collectBaseSources(av), tb = bs[0] || null;
     const presetSources = bs.filter(x => x.type === 'preset');
-    const pulseClass = (presetSources.length >= 2) ? getPulseClassForColors(presetSources.map(p => p.color)) : '';
 
     if (cr) {
         const cfg = { ...defaultEntryConfig(), ...cr };
@@ -839,22 +874,28 @@ function resolveEffectiveChatEntry(av) {
             return {
                 cfg, source: 'override', sourceColor: s.theme.srcOverride,
                 presetName: tb.presetName, presetId: tb.presetId || null,
-                baseSources: bs, presetSources, pulseClass: '',
+                baseSources: bs, presetSources, activeSources: bs, pulseClass: '',
                 hasChatOverride: true, hasBase: true,
             };
         }
         if (tb) {
+            const activeSources = [
+                { type: 'chat', label: 'Chat', color: s.theme.srcChat, presetId: null, presetName: null, cfg },
+                ...bs,
+            ];
             return {
                 cfg: { ...tb.cfg }, source: tb.type, sourceColor: tb.color,
                 presetName: tb.presetName, presetId: tb.presetId || null,
-                baseSources: bs, presetSources, pulseClass: tb.type === 'preset' ? pulseClass : '',
-                hasChatOverride: false, hasBase: true,
+                baseSources: bs, presetSources, activeSources,
+                pulseClass: getPulseClassForColors(activeSources.map(x => x.color)),
+                        hasChatOverride: true, hasBase: true,
             };
         }
         if (cfg.enabled) {
+            const chatSrc = { type: 'chat', label: 'Chat', color: s.theme.srcChat, presetId: null, presetName: null, cfg };
             return {
                 cfg, source: 'chat', sourceColor: s.theme.srcChat,
-                presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '',
+                presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [chatSrc], pulseClass: '',
                 hasChatOverride: true, hasBase: false,
             };
         }
@@ -862,14 +903,15 @@ function resolveEffectiveChatEntry(av) {
         return {
             cfg: { ...tb.cfg }, source: tb.type, sourceColor: tb.color,
             presetName: tb.presetName, presetId: tb.presetId || null,
-            baseSources: bs, presetSources, pulseClass: tb.type === 'preset' ? pulseClass : '',
-            hasChatOverride: false, hasBase: true,
+            baseSources: bs, presetSources, activeSources: bs,
+            pulseClass: bs.length >= 2 ? getPulseClassForColors(bs.map(x => x.color)) : '',
+                        hasChatOverride: false, hasBase: true,
         };
     }
     return {
         cfg: defaultEntryConfig(), source: 'none', sourceColor: null,
-        presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '',
-        hasChatOverride: false, hasBase: false,
+                        presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [], pulseClass: '',
+                        hasChatOverride: false, hasBase: false,
     };
 }
 
@@ -877,22 +919,23 @@ function resolveEffectiveLoreEntry(wk, raw) {
     const s = getSettings(), ck = getCurrentChatKey(), sa = getCurrentScenarioAvatar();
     const cr = ck ? (s.chatLore?.[ck]?.[wk] || null) : null, sr = sa ? (s.scenarioLore?.[sa]?.[wk] || null) : null;
     const bc = loreRawToConfig(raw, false), saOn = Boolean(sr?.enabled);
-    const bs = saOn ? [{ type: 'scenario', label: 'Scenario', color: s.theme.srcScenario, cfg: { ...bc, ...sr } }] : [];
+    const bs = saOn ? [{ type: 'scenario', label: 'Scenario', color: s.theme.srcScenario, presetId: null, presetName: null, cfg: { ...bc, ...sr } }] : [];
     if (cr) {
         const cfg = { ...bc, ...cr };
         if (saOn && !configsEqual(cfg, bs[0].cfg, true)) {
-            return { cfg, source: 'override', sourceColor: s.theme.srcOverride, presetName: null, presetId: null, baseSources: bs, presetSources: [], pulseClass: '', hasChatOverride: true, hasBase: true };
+            return { cfg, source: 'override', sourceColor: s.theme.srcOverride, presetName: null, presetId: null, baseSources: bs, presetSources: [], activeSources: bs, pulseClass: '', hasChatOverride: true, hasBase: true };
         }
         if (saOn) {
-            return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, presetId: null, baseSources: bs, presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: true };
+            const activeSources = [{ type: 'chat', label: 'Chat', color: s.theme.srcChat, presetId: null, presetName: null, cfg }, ...bs];
+            return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, presetId: null, baseSources: bs, presetSources: [], activeSources, pulseClass: getPulseClassForColors(activeSources.map(x => x.color)), hasChatOverride: true, hasBase: true };
         }
         if (cfg.enabled) {
-            return { cfg, source: 'chat', sourceColor: s.theme.srcChat, presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: true, hasBase: false };
+            return { cfg, source: 'chat', sourceColor: s.theme.srcChat, presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [{ type: 'chat', label: 'Chat', color: s.theme.srcChat, cfg }], pulseClass: '', hasChatOverride: true, hasBase: false };
         }
     } else if (saOn) {
-        return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, presetId: null, baseSources: bs, presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: true };
+        return { cfg: { ...bs[0].cfg }, source: 'scenario', sourceColor: s.theme.srcScenario, presetName: null, presetId: null, baseSources: bs, presetSources: [], activeSources: bs, pulseClass: '', hasChatOverride: false, hasBase: true };
     }
-    return { cfg: bc, source: 'none', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
+    return { cfg: bc, source: 'none', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
 }
 
 function getEffectiveActiveCast() {
@@ -924,24 +967,24 @@ function getEffectiveActiveCast() {
 }
 
 function getActiveSessionGroups() {
-    const act = getEffectiveActiveCast(), gs = [];
-    const ci = act.filter(i => i.source === 'chat' || i.source === 'override');
-    const si = act.filter(i => i.source === 'scenario');
-    const pi = act.filter(i => i.source === 'preset');
-    if (ci.length) gs.push({ title: 'This Chat', cls: 'is-chat', color: '', items: ci });
-    if (si.length) gs.push({ title: 'This Scenario', cls: 'is-scenario', color: '', items: si });
-    if (pi.length) {
-        const bp = new Map();
-        for (const it of pi) {
-            const pList = it.presetSources?.length ? it.presetSources : [{ presetName: it.presetName || 'Preset', color: it.sourceColor }];
-            for (const ps of pList) {
-                const pn = ps.presetName || ps.label || 'Preset';
-                if (!bp.has(pn)) bp.set(pn, { color: ps.color, items: [] });
+    const act = getEffectiveActiveCast(), chatItems = [], scenItems = [], bp = new Map();
+    for (const it of act) {
+        if (it.source === 'override') { chatItems.push(it); continue; }
+        const srcs = it.activeSources?.length ? it.activeSources : [{ type: it.source, presetName: it.presetName, color: it.sourceColor }];
+        for (const src of srcs) {
+            if (src.type === 'chat') chatItems.push(it);
+            else if (src.type === 'scenario') scenItems.push(it);
+            else if (src.type === 'preset') {
+                const pn = src.presetName || src.label || 'Preset';
+                if (!bp.has(pn)) bp.set(pn, { color: src.color, items: [] });
                 bp.get(pn).items.push(it);
             }
         }
-        for (const [pn, d] of bp.entries()) gs.push({ title: `Preset: ${pn}`, cls: 'is-preset', color: d.color || '', items: d.items });
     }
+    const gs = [];
+    if (chatItems.length) gs.push({ title: 'This Chat', cls: 'is-chat', color: '', items: chatItems });
+    if (scenItems.length) gs.push({ title: 'This Scenario', cls: 'is-scenario', color: '', items: scenItems });
+    for (const [pn, d] of bp.entries()) gs.push({ title: `Preset: ${pn}`, cls: 'is-preset', color: d.color || '', items: d.items });
     return gs;
 }
 
@@ -995,27 +1038,22 @@ function getSourceClass(s) {
     return s === 'chat' ? 'src-chat' : s === 'scenario' ? 'src-scenario' : s === 'preset' ? 'src-preset' : s === 'override' ? 'src-override' : 'src-none';
 }
 function getSortRank(e, isChat) {
-    if (!isChat) return e.cfg.enabled ? 0 : 5;
+    if (!isChat) return e.cfg.enabled ? 0 : 6;
+    if (e.cfg.enabled && e.source !== 'override' && (e.activeSources?.length || 0) >= 2) return 3;
     if (e.source === 'chat' && e.cfg.enabled) return 0;
     if (e.source === 'scenario' && e.cfg.enabled) return 1;
     if (e.source === 'preset' && e.cfg.enabled) return 2;
-    if (e.source === 'override' && e.cfg.enabled) return 3;
-    if (e.source === 'override') return 4;
-    return 5;
+    if (e.source === 'override' && e.cfg.enabled) return 4;
+    if (e.source === 'override') return 5;
+    return 6;
 }
 function compareItems(a, b, isChat, presetOrderMap) {
     const rDiff = getSortRank(a.entry, isChat) - getSortRank(b.entry, isChat);
     if (rDiff !== 0) return rDiff;
-    // Group preset cards cleanly by preset so colors don't interleave
-    if (isChat && a.entry.source === 'preset' && a.entry.cfg.enabled) {
-        const aMulti = (a.entry.presetSources?.length || 0) >= 2;
-        const bMulti = (b.entry.presetSources?.length || 0) >= 2;
-        if (aMulti !== bMulti) return aMulti ? 1 : -1;
-        if (!aMulti) {
-            const ao = presetOrderMap.get(a.entry.presetId) ?? 99999;
-            const bo = presetOrderMap.get(b.entry.presetId) ?? 99999;
-            if (ao !== bo) return ao - bo;
-        }
+    if (isChat && a.entry.source === 'preset' && a.entry.cfg.enabled && (a.entry.activeSources?.length || 0) < 2) {
+        const ao = presetOrderMap.get(a.entry.presetId) ?? 99999;
+        const bo = presetOrderMap.get(b.entry.presetId) ?? 99999;
+        if (ao !== bo) return ao - bo;
     }
     return a.name.localeCompare(b.name);
 }
@@ -1366,26 +1404,35 @@ function getTargetScopeForEdits() {
 }
 
 function getDisplayItem(kind, key) {
+    let res;
     if (kind === 'lore') {
         const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null;
-        if (getTargetScopeForEdits() === 'chat') return resolveEffectiveLoreEntry(key, raw);
-        const sa = getCurrentScenarioAvatar(), st = sa ? getSettings().scenarioLore?.[sa]?.[key] : null;
-        const bc = loreRawToConfig(raw, false);
-        return st?.enabled
-            ? { cfg: { ...bc, ...st }, source: 'scenario', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: false }
-            : { cfg: bc, source: 'none', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
-    }
-    if (uiState.tab === 'chat') return resolveEffectiveChatEntry(key);
-    if (uiState.tab === 'scenario') {
+        if (getTargetScopeForEdits() === 'chat') res = resolveEffectiveLoreEntry(key, raw);
+        else {
+            const sa = getCurrentScenarioAvatar(), st = sa ? getSettings().scenarioLore?.[sa]?.[key] : null;
+            const bc = loreRawToConfig(raw, false);
+            res = st?.enabled
+            ? { cfg: { ...bc, ...st }, source: 'scenario', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [], pulseClass: '', hasChatOverride: false, hasBase: false }
+            : { cfg: bc, source: 'none', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
+        }
+    } else if (uiState.tab === 'chat') {
+        res = resolveEffectiveChatEntry(key);
+    } else if (uiState.tab === 'scenario') {
         const sa = getCurrentScenarioAvatar(), st = sa ? getSettings().scenarios?.[sa]?.[key] : null;
-        return st?.enabled
-            ? { cfg: { ...defaultEntryConfig(), ...st }, source: 'scenario', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: false }
-            : { cfg: defaultEntryConfig(), source: 'none', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
+        res = st?.enabled
+        ? { cfg: { ...defaultEntryConfig(), ...st }, source: 'scenario', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [], pulseClass: '', hasChatOverride: false, hasBase: false }
+        : { cfg: defaultEntryConfig(), source: 'none', sourceColor: null, presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
+    } else {
+        const p = getSettings().presets.find(x => x.id === uiState.editingPresetId), st = p?.entries?.[key];
+        res = st?.enabled
+        ? { cfg: { ...defaultEntryConfig(), ...st }, source: 'preset', sourceColor: getPresetColor(p), presetName: p.name, presetId: p.id, baseSources: [], presetSources: [], activeSources: [], pulseClass: '', hasChatOverride: false, hasBase: false }
+        : { cfg: defaultEntryConfig(), source: 'none', sourceColor: p ? getPresetColor(p) : null, presetName: null, presetId: null, baseSources: [], presetSources: [], activeSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
     }
-    const p = getSettings().presets.find(x => x.id === uiState.editingPresetId), st = p?.entries?.[key];
-    return st?.enabled
-        ? { cfg: { ...defaultEntryConfig(), ...st }, source: 'preset', sourceColor: getPresetColor(p), presetName: p.name, presetId: p.id, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: false }
-        : { cfg: defaultEntryConfig(), source: 'none', sourceColor: p ? getPresetColor(p) : null, presetName: null, presetId: null, baseSources: [], presetSources: [], pulseClass: '', hasChatOverride: false, hasBase: false };
+    if (!res.cfg.enabled && !res.hasBase) {
+        const draft = draftPlacementMap.get(getDraftKey(kind, key));
+        if (draft) res = { ...res, cfg: { ...res.cfg, ...draft, enabled: false } };
+    }
+    return res;
 }
 
 function getWriteMap(kind, sc, cr = false) {
@@ -1407,13 +1454,15 @@ function cleanupWriteMap(kind, sc) {
 }
 
 function writeDisplayItem(kind, key, upd) {
-    const sc = getTargetScopeForEdits(), m = getWriteMap(kind, sc, true);
+    const sc = getTargetScopeForEdits(), m = getWriteMap(kind, sc, true), dk = getDraftKey(kind, key);
     if (!m) return getDisplayItem(kind, key);
     if (!m[key]) {
         const b = getDisplayItem(kind, key).cfg;
         m[key] = { ...b, customCombo: [...(b.customCombo || DEFAULT_COMBO)] };
     }
     upd(m[key]);
+    if (m[key].enabled) draftPlacementMap.delete(dk);
+
     if (kind === 'lore') {
         const p = parseLoreKey(key), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null;
         if (m[key].enabled && raw && isLoreEntryActiveInST(p.bookName, p.uid, raw, sc)) {
@@ -1425,12 +1474,15 @@ function writeDisplayItem(kind, key, upd) {
         if (sc === 'chat') {
             const sa = getCurrentScenarioAvatar(), sr = sa ? getSettings().scenarioLore?.[sa]?.[key] : null;
             const top = sr?.enabled ? { ...loreRawToConfig(raw, false), ...sr } : null;
-            if ((top && configsEqual(m[key], top, true)) || (!top && !m[key].enabled)) { delete m[key]; cleanupWriteMap('lore', 'chat'); }
-        } else if (!m[key].enabled) { delete m[key]; cleanupWriteMap('lore', 'scenario'); }
+            if (top && configsEqual(m[key], top, true)) { delete m[key]; cleanupWriteMap('lore', 'chat'); }
+            else if (!top && !m[key].enabled) { draftPlacementMap.set(dk, { ...m[key] }); delete m[key]; cleanupWriteMap('lore', 'chat'); }
+        } else if (!m[key].enabled) { draftPlacementMap.set(dk, { ...m[key] }); delete m[key]; cleanupWriteMap('lore', 'scenario'); }
     } else if (sc === 'chat') {
         const top = collectBaseSources(key)[0] || null;
-        if ((top && configsEqual(m[key], top.cfg)) || (!top && !m[key].enabled)) { delete m[key]; cleanupWriteMap('char', 'chat'); }
+        if (top && configsEqual(m[key], top.cfg)) { delete m[key]; cleanupWriteMap('char', 'chat'); }
+        else if (!top && !m[key].enabled) { draftPlacementMap.set(dk, { ...m[key], customCombo: [...(m[key].customCombo || DEFAULT_COMBO)] }); delete m[key]; cleanupWriteMap('char', 'chat'); }
     } else if (!m[key].enabled) {
+        draftPlacementMap.set(dk, { ...m[key], customCombo: [...(m[key].customCombo || DEFAULT_COMBO)] });
         delete m[key];
         if (sc === 'scenario') cleanupWriteMap('char', 'scenario');
     }
@@ -1471,13 +1523,14 @@ function buildMacroTagHtml(macroInfo, compact = false) {
 function buildSourceTagHtml(e, cur, lore, macroInfo = null, isHidden = false) {
     const p = [];
     if (getTargetScopeForEdits() === 'chat') {
-        if (e.source === 'chat' && e.cfg.enabled) p.push('<span class="cr-source-tag is-chat">Chat</span>');
+        const cnt = e.activeSources?.length || 0;
+        if (e.source === 'override') p.push('<span class="cr-source-tag is-override">Overwritten</span>');
+        else if (cnt >= 2) {
+            const allP = e.activeSources.every(x => x.type === 'preset');
+            p.push(`<span class="cr-source-tag ${allP ? 'is-preset' : 'is-multi'}">${escapeHtml(allP ? `Presets (${cnt})` : `${cnt} Sources`)}</span>`);
+        } else if (e.source === 'chat' && e.cfg.enabled) p.push('<span class="cr-source-tag is-chat">Chat</span>');
         else if (e.source === 'scenario') p.push('<span class="cr-source-tag is-scenario">Scenario</span>');
-        else if (e.source === 'preset') {
-            const pc = e.presetSources?.length || 0;
-            const lbl = pc >= 2 ? `Presets (${pc})` : (e.presetName ? `Preset: ${e.presetName}` : 'Preset');
-            p.push(`<span class="cr-source-tag is-preset">${escapeHtml(lbl)}</span>`);
-        } else if (e.source === 'override') p.push('<span class="cr-source-tag is-override">Overwritten</span>');
+        else if (e.source === 'preset') p.push(`<span class="cr-source-tag is-preset">${escapeHtml(e.presetName ? `Preset: ${e.presetName}` : 'Preset')}</span>`);
     }
     if (macroInfo) p.push(buildMacroTagHtml(macroInfo, false));
     if (isHidden) p.push('<span class="cr-source-tag">Hidden</span>');
@@ -1492,8 +1545,10 @@ function buildOverridingSourcesHtml(e) {
 }
 
 function buildPresetSourcesHtml(e) {
-    if (getTargetScopeForEdits() !== 'chat' || e.source !== 'preset' || !e.presetSources || e.presetSources.length < 2) return '';
-    return `<div class="cr-preset-sources-box"><span class="cr-preset-sources-label">Active in ${e.presetSources.length} Presets:</span>${e.presetSources.map(p => `<span class="cr-ovr-src-pill" style="--cr-pill-color:${escapeHtml(p.color)};">${escapeHtml(p.label)}</span>`).join('')}</div>`;
+    if (getTargetScopeForEdits() !== 'chat' || e.source === 'override' || !e.activeSources || e.activeSources.length < 2) return '';
+    const allP = e.activeSources.every(x => x.type === 'preset');
+    const hdr = allP ? `Active in ${e.activeSources.length} Presets:` : `Active in ${e.activeSources.length} Sources:`;
+    return `<div class="cr-preset-sources-box"><span class="cr-preset-sources-label">${escapeHtml(hdr)}</span>${e.activeSources.map(p => `<span class="cr-ovr-src-pill" style="--cr-pill-color:${escapeHtml(p.color)};">${escapeHtml(p.type === 'preset' ? `Preset: ${p.label}` : p.label)}</span>`).join('')}</div>`;
 }
 
 function buildPosChipHtml(cfg) {
@@ -1522,12 +1577,12 @@ function buildControlsHtml(cfg, kind = 'char', key = '') {
 // ---------- Clear Selection / Clear All ----------
 
 function getClearActionsState() {
-    if (uiState.showTheme) return { showClearPage: false, pageLabel: 'Clear Selection', showClearAll: false };
+    if (uiState.showTheme) return { showClearPage: false, pageLabel: '', showClearAll: false };
     const s = getSettings(), ck = getCurrentChatKey(), sa = getCurrentScenarioAvatar();
     const lb = getTabLoreBookName();
 
     if (uiState.tab === 'chat') {
-        if (!ck) return { showClearPage: false, pageLabel: 'Clear Selection', showClearAll: false };
+        if (!ck) return { showClearPage: false, pageLabel: 'Clear Chat Selection', showClearAll: false };
         const hasChatOwn = Boolean(Object.keys(s.chats?.[ck] || {}).length > 0 || Object.keys(s.chatLore?.[ck] || {}).length > 0);
         let hasAnyActive = false;
         const avs = new Set([...Object.keys((sa && s.scenarios?.[sa]) || {}), ...Object.keys(s.chats?.[ck] || {})]);
@@ -1542,28 +1597,28 @@ function getClearActionsState() {
                 if (raw && s.pinnedLorebooks.includes(p.bookName) && resolveEffectiveLoreEntry(wk, raw).cfg.enabled) { hasAnyActive = true; break; }
             }
         }
-        return { showClearPage: hasChatOwn, pageLabel: 'Clear Selection', showClearAll: hasAnyActive };
+        return { showClearPage: hasChatOwn, pageLabel: 'Clear Chat Selection', showClearAll: hasAnyActive };
     }
     if (uiState.tab === 'scenario') {
         const hasScen = Boolean(sa && (Object.values(s.scenarios?.[sa] || {}).some(e => e?.enabled) || Object.values(s.scenarioLore?.[sa] || {}).some(e => e?.enabled)));
-        return { showClearPage: hasScen, pageLabel: 'Clear Selection', showClearAll: false };
+        return { showClearPage: hasScen, pageLabel: 'Clear Scenario Selection', showClearAll: false };
     }
     if (uiState.tab === 'presets') {
         if (uiState.editingPresetId) {
             const ep = s.presets.find(p => p.id === uiState.editingPresetId);
             const hasCards = Boolean(ep && Object.values(ep.entries || {}).some(e => e?.enabled));
-            return { showClearPage: hasCards, pageLabel: 'Clear Selection', showClearAll: false };
+            return { showClearPage: hasCards, pageLabel: 'Clear Preset Selection', showClearAll: false };
         }
         const hasLinked = Boolean((ck && s.chatPresets?.[ck]?.length > 0) || (sa && s.scenarioPresets?.[sa]?.length > 0));
-        return { showClearPage: hasLinked, pageLabel: 'Clear Selection', showClearAll: false };
+        return { showClearPage: hasLinked, pageLabel: 'Clear Preset Selection', showClearAll: false };
     }
     if (lb) {
         const pref = `wi::${lb}::`, sc = uiState.loreScope === 'scenario' ? 'scenario' : 'chat';
         const k = sc === 'chat' ? ck : sa, map = k ? (sc === 'chat' ? s.chatLore?.[k] : s.scenarioLore?.[k]) : null;
         const hasEntries = Boolean(map && Object.entries(map).some(([wk, e]) => wk.startsWith(pref) && (sc === 'chat' || e?.enabled)));
-        return { showClearPage: hasEntries, pageLabel: 'Clear Selection', showClearAll: false };
+        return { showClearPage: hasEntries, pageLabel: 'Clear Lorebook Selection', showClearAll: false };
     }
-    return { showClearPage: false, pageLabel: 'Clear Selection', showClearAll: false };
+    return { showClearPage: false, pageLabel: '', showClearAll: false };
 }
 
 function renderFooterClearActions() {
@@ -1585,65 +1640,57 @@ function executeClearAction(mode) {
     if (mode === 'all' && uiState.tab === 'chat' && ck) {
         openInlineDialog({
             title: 'Clear All Active Cards',
-            message: 'Deactivate every active character and lore entry in this chat (clears chat overrides, unlinks chat presets, and disables inherited Scenario / Scenario-preset entries for this chat only)? Your global Scenario and Presets remain intact.',
-            confirmLabel: 'Clear All',
-            danger: true,
+            message: 'Turns off all active cards and lore in this chat. Global Scenarios and Presets stay safe.',
+            confirmLabel: 'Clear All', danger: true,
             onConfirm: () => {
-                delete s.chats[ck];
-                delete s.chatLore[ck];
-                delete s.chatPresets[ck];
-                // Override any remaining Scenario / Scenario-preset baseline to disabled for this chat only
+                delete s.chats[ck]; delete s.chatLore[ck]; delete s.chatPresets[ck]; draftPlacementMap.clear();
                 const remAvs = new Set(Object.keys((sa && s.scenarios?.[sa]) || {}));
                 for (const p of getLinkedPresets('scenario', sa)) for (const a of Object.keys(p.entries || {})) remAvs.add(a);
                 for (const av of remAvs) {
                     const top = collectBaseSources(av)[0];
                     if (top) { s.chats[ck] ??= {}; s.chats[ck][av] = { ...top.cfg, enabled: false }; }
                 }
-                const remLore = Object.keys((sa && s.scenarioLore?.[sa]) || {});
-                for (const wk of remLore) {
+                for (const wk of Object.keys((sa && s.scenarioLore?.[sa]) || {})) {
                     const p = parseLoreKey(wk), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null;
                     if (raw && s.scenarioLore[sa][wk]?.enabled) {
                         s.chatLore[ck] ??= {};
                         s.chatLore[ck][wk] = { ...loreRawToConfig(raw, false), ...s.scenarioLore[sa][wk], enabled: false };
                     }
                 }
-                SillyTavern.getContext().saveSettingsDebounced();
-                updateLauncherBadge();
-                renderRecallerPanel();
+                SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel();
             },
         });
         return;
     }
-
     if (uiState.tab === 'chat' && ck) {
         openInlineDialog({
             title: 'Clear Chat Selection',
-            message: 'Clear all per-chat selections and overrides? Scenario and Preset entries will remain active (overridden cards revert to their baseline).',
+            message: 'Clears this chat\'s picks and overrides. Scenario and Preset cards stay active.',
             confirmLabel: 'Clear', danger: true,
-            onConfirm: () => { delete s.chats[ck]; delete s.chatLore[ck]; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); },
+            onConfirm: () => { delete s.chats[ck]; delete s.chatLore[ck]; draftPlacementMap.clear(); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); },
         });
     } else if (uiState.tab === 'scenario' && sa) {
         openInlineDialog({
             title: 'Clear Scenario Selection',
-            message: 'Remove all baseline characters and lore entries selected for this Scenario card?',
+            message: 'Clears all baseline cards and lore saved for this Scenario.',
             confirmLabel: 'Clear', danger: true,
-            onConfirm: () => { delete s.scenarios[sa]; delete s.scenarioLore[sa]; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); },
+            onConfirm: () => { delete s.scenarios[sa]; delete s.scenarioLore[sa]; draftPlacementMap.clear(); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); },
         });
     } else if (uiState.tab === 'presets') {
         if (uiState.editingPresetId) {
             const ep = s.presets.find(p => p.id === uiState.editingPresetId);
             if (!ep) return;
             openInlineDialog({
-                title: 'Clear Preset Cards',
-                message: `Remove all selected cards from "${ep.name}"?`,
+                title: 'Clear Preset Selection',
+                message: `Removes all selected cards from "${ep.name}".`,
                 confirmLabel: 'Clear', danger: true,
-                onConfirm: () => { ep.entries = {}; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); },
+                onConfirm: () => { ep.entries = {}; draftPlacementMap.clear(); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); },
             });
         } else {
             openInlineDialog({
-                title: 'Deactivate Presets',
-                message: 'Unlink all active presets from the current Chat and Scenario? Your presets will not be deleted.',
-                confirmLabel: 'Deactivate', danger: true,
+                title: 'Clear Preset Selection',
+                message: 'Unlinks active presets from this Chat and Scenario. Presets are not deleted.',
+                confirmLabel: 'Clear', danger: true,
                 onConfirm: () => { if (ck) delete s.chatPresets[ck]; if (sa) delete s.scenarioPresets[sa]; SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel(); },
             });
         }
@@ -1653,12 +1700,12 @@ function executeClearAction(mode) {
         const sn = sc === 'chat' ? 'chatLore' : 'scenarioLore', pref = `wi::${lb}::`;
         openInlineDialog({
             title: 'Clear Lorebook Selection',
-            message: `Clear all ${sc === 'chat' ? 'This Chat' : 'This Scenario'} selections from "${lb}"?`,
+            message: `Clears ${sc === 'chat' ? 'Chat' : 'Scenario'} picks from "${lb}".`,
             confirmLabel: 'Clear', danger: true,
             onConfirm: () => {
                 const map = s[sn][k];
                 if (map) { for (const wk of Object.keys(map)) if (wk.startsWith(pref)) delete map[wk]; if (!Object.keys(map).length) delete s[sn][k]; }
-                SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel();
+                draftPlacementMap.clear(); SillyTavern.getContext().saveSettingsDebounced(); updateLauncherBadge(); renderRecallerPanel();
             },
         });
     }
@@ -1955,18 +2002,20 @@ function updateCardChips($c, k, key, e, macroMap = null) {
     applyEntryColorAndPulse($c, e);
     let srcC = '';
     if (getTargetScopeForEdits() === 'chat') {
-        if (e.source === 'chat' && e.cfg.enabled) srcC = '<span class="cr-gallery-chip is-chat">Chat</span>';
+        const cnt = e.activeSources?.length || 0;
+        if (e.source === 'override') srcC = '<span class="cr-gallery-chip is-override">Overwritten</span>';
+        else if (cnt >= 2) {
+            const allP = e.activeSources.every(x => x.type === 'preset');
+            srcC = `<span class="cr-gallery-chip ${allP ? 'is-preset' : 'is-multi'}">${allP ? `Preset (${cnt})` : `${cnt} Sources`}</span>`;
+        } else if (e.source === 'chat' && e.cfg.enabled) srcC = '<span class="cr-gallery-chip is-chat">Chat</span>';
         else if (e.source === 'scenario') srcC = '<span class="cr-gallery-chip is-scenario">Scenario</span>';
-        else if (e.source === 'preset') {
-            const pc = e.presetSources?.length || 0;
-            srcC = `<span class="cr-gallery-chip is-preset">${pc >= 2 ? `Preset (${pc})` : 'Preset'}</span>`;
-        } else if (e.source === 'override') srcC = '<span class="cr-gallery-chip is-override">Overwritten</span>';
+        else if (e.source === 'preset') srcC = '<span class="cr-gallery-chip is-preset">Preset</span>';
     }
     const mInfo = shouldShowMacroWarning(k, key, e, macroMap) ? macroMap.get(key) : null;
     const curC = (k === 'char' && key === getCurrentScenarioAvatar()) ? '<span class="cr-gallery-chip">Current</span>' : '';
     const hidC = isItemHidden(k, key) ? '<span class="cr-gallery-chip is-hidden-tag">Hidden</span>' : '';
     $c.removeClass('src-chat src-scenario src-preset src-override src-none').addClass(getSourceClass(e.source))
-        .find('.cr-gallery-meta').html(`${e.cfg.enabled ? buildPosChipHtml(e.cfg) : ''}${srcC}${buildMacroTagHtml(mInfo, true)}${hidC}${curC}`);
+    .find('.cr-gallery-meta').html(`${e.cfg.enabled ? buildPosChipHtml(e.cfg) : ''}${srcC}${buildMacroTagHtml(mInfo, true)}${hidC}${curC}`);
 }
 
 function syncPopoverUi($p, k, key, e, macroMap = null) {
@@ -2353,10 +2402,7 @@ function renderRecallerPanel() {
         }
     }
 
-    const budget = computeBudgetSummary(rawItems), bp = [];
-    if (budget.constant > 0) bp.push(`Const: ~${formatTok(budget.constant)}`);
-    if (budget.keyword > 0) bp.push(`Key: ~${formatTok(budget.keyword)}`);
-    $('#cr_token_budget').toggleClass('cr-hidden', !bp.length).text(bp.length ? `${bp.join(' · ')} tok` : '');
+    renderTokenBudget(rawItems);
     $('#cr_phase_note').text(uiState.tab === 'chat' ? (s.enabled ? (ck ? 'Final Active Mix' : 'Open a Chat') : 'Disabled') : uiState.tab === 'scenario' ? 'Global Baseline' : loreBook ? 'Lorebook Quick Access | Read Only' : 'Live Sync').toggleClass('is-live', Boolean(s.enabled));
 
     const visibleItems = rawItems.filter(it => !isItemHidden(it.kind, it.key));
@@ -2395,17 +2441,19 @@ function renderRecallerPanel() {
         const allTextLore = Boolean(loreBook) && list.every(it => !s.loreImages?.[it.key]);
         $body.html(`${hiddenBannerHtml}<div class="cr-gallery-grid${allTextLore ? ' is-lore-text-grid' : ''}">${list.map(({ kind, key, name, rawEntry, entry }) => {
             const cfg = entry.cfg, st = cfg.enabled ? 'is-enabled' : 'is-disabled', sc = getSourceClass(entry.source);
-            const isMulti = entry.source === 'preset' && Boolean(entry.pulseClass);
+            const isMulti = entry.source !== 'override' && Boolean(entry.pulseClass);
             const clsExtra = isMulti ? ` is-multi-preset ${entry.pulseClass}` : '';
             const sa = (!isMulti && entry.source === 'preset' && entry.sourceColor) ? ` style="--cr-item-color:${escapeHtml(entry.sourceColor)};"` : '';
             let srcC = '';
             if (isChatCtx) {
-                if (entry.source === 'chat' && cfg.enabled) srcC = '<span class="cr-gallery-chip is-chat">Chat</span>';
+                const cnt = entry.activeSources?.length || 0;
+                if (entry.source === 'override') srcC = '<span class="cr-gallery-chip is-override">Overwritten</span>';
+                else if (cnt >= 2) {
+                    const allP = entry.activeSources.every(x => x.type === 'preset');
+                    srcC = `<span class="cr-gallery-chip ${allP ? 'is-preset' : 'is-multi'}">${allP ? `Preset (${cnt})` : `${cnt} Sources`}</span>`;
+                } else if (entry.source === 'chat' && cfg.enabled) srcC = '<span class="cr-gallery-chip is-chat">Chat</span>';
                 else if (entry.source === 'scenario') srcC = '<span class="cr-gallery-chip is-scenario">Scenario</span>';
-                else if (entry.source === 'preset') {
-                    const pc = entry.presetSources?.length || 0;
-                    srcC = `<span class="cr-gallery-chip is-preset">${pc >= 2 ? `Preset (${pc})` : 'Preset'}</span>`;
-                } else if (entry.source === 'override') srcC = '<span class="cr-gallery-chip is-override">Overwritten</span>';
+                else if (entry.source === 'preset') srcC = '<span class="cr-gallery-chip is-preset">Preset</span>';
             }
             const mInfo = shouldShowMacroWarning(kind, key, entry, macroMap) ? macroMap.get(key) : null;
             const curC = (kind === 'char' && key === activeAv) ? '<span class="cr-gallery-chip">Current</span>' : '';
@@ -2423,7 +2471,7 @@ function renderRecallerPanel() {
 
     $body.html(`${hiddenBannerHtml}${list.map(({ kind, key, name, entry }) => {
         const cfg = entry.cfg, st = cfg.enabled ? 'is-enabled' : 'is-disabled', sc = getSourceClass(entry.source);
-        const isMulti = entry.source === 'preset' && Boolean(entry.pulseClass);
+        const isMulti = entry.source !== 'override' && Boolean(entry.pulseClass);
         const clsExtra = isMulti ? ` is-multi-preset ${entry.pulseClass}` : '';
         const sa = (!isMulti && entry.source === 'preset' && entry.sourceColor) ? ` style="--cr-item-color:${escapeHtml(entry.sourceColor)};"` : '';
         const isH = isItemHidden(kind, key);
@@ -2554,11 +2602,15 @@ function ensureUI() {
     $('#cr_close_btn').on('click', closeRecallerPanel);
     $('#cr_macros_btn').on('click', openMacrosModal);
     $('#cr_macros_modal').on('click', '#cr_macros_close', closeMacrosModal);
-    $('#cr_macros_modal').on('click', '.cr-copy-btn', function () {
-        navigator.clipboard?.writeText(String($(this).attr('data-copy') ?? '')).then(() => {
+    $('#cr_macros_modal').on('click', '.cr-copy-btn', async function () {
+        const txt = String($(this).attr('data-copy') ?? '');
+        const ok = await copyTextWithFallback(txt);
+        if (ok) {
             const $i = $(this).find('i'); $i.removeClass('fa-regular fa-copy').addClass('fa-solid fa-check');
             setTimeout(() => $i.removeClass('fa-solid fa-check').addClass('fa-regular fa-copy'), 1100);
-        }).catch(() => {});
+        } else {
+            toastr?.info?.(txt, 'Copy Macro', { timeOut: 6000 });
+        }
     });
     $('#cr_footer_clear_actions').on('click', '[data-clear-action]', function () { executeClearAction(String($(this).attr('data-clear-action'))); });
 
@@ -2671,20 +2723,22 @@ function ensureUI() {
         $('#cr_hidden_filter_btn').text(hidden.length ? `Hidden (${hidden.length})` : 'Hidden');
         $('#cr_count').text(uiState.filter === 'hidden' ? `${hidden.length} hidden` : `${visible.filter(x => x.entry.cfg.enabled).length} / ${visible.length}`);
         const bg = computeBudgetSummary(items), bp = [];
-        if (bg.constant > 0) bp.push(`Const: ~${formatTok(bg.constant)}`);
-        if (bg.keyword > 0) bp.push(`Key: ~${formatTok(bg.keyword)}`);
-        $('#cr_token_budget').toggleClass('cr-hidden', !bp.length).text(bp.length ? `${bp.join(' · ')} tok` : '');
+        renderTokenBudget(items);
         renderFooterClearActions();
     };
 
-    const copyOutletMacro = (btn, kind, key) => {
+    const copyOutletMacro = async (btn, kind, key) => {
         const e = getDisplayItem(kind, key);
-        const macro = `{{outlet::${getEffectiveOutletName(kind, key, e.cfg)}}}`;
-        navigator.clipboard?.writeText(macro).then(() => {
+        const liveInput = String($(btn).closest('.cr-outlet-row').find('input[data-prop="outletName"]').val() ?? '').trim();
+        const macro = `{{outlet::${liveInput || getEffectiveOutletName(kind, key, e.cfg)}}}`;
+        const ok = await copyTextWithFallback(macro);
+        if (ok) {
             const $b = $(btn), $sp = $b.find('span'), $i = $b.find('i');
             $i.removeClass('fa-regular fa-copy').addClass('fa-solid fa-check'); $sp.text('Copied!');
             setTimeout(() => { $i.removeClass('fa-solid fa-check').addClass('fa-regular fa-copy'); $sp.text('Copy Macro'); }, 1200);
-        }).catch(() => { toastr?.info?.(macro, 'Outlet Macro', { timeOut: 5000 }); });
+        } else {
+            toastr?.info?.(macro, 'Copy Outlet Macro', { timeOut: 6000 });
+        }
     };
 
     $('#cr_body').on('click', '.cr-copy-outlet-btn', function (e) { e.stopPropagation(); const $r = $(this).closest('.cr-card-row'); copyOutletMacro(this, String($r.attr('data-kind')), String($r.attr('data-key'))); });
