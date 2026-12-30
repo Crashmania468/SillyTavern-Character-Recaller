@@ -306,7 +306,12 @@ function computeBudgetSummary(items) {
     return { constant, keyword };
 }
 
-function getLorebookIcon(b) { return String(getSettings().loreIcons?.[b] || '').trim() || DEFAULT_LORE_ICON; }
+function getLorebookIcon(b) {
+    const icons = getSettings().loreIcons;
+    return (icons && Object.prototype.hasOwnProperty.call(icons, b))
+        ? String(icons[b] ?? '').trim()
+        : DEFAULT_LORE_ICON;
+}
 function getPresetColor(p) { return String(p?.color ?? '').trim() || getSettings().theme.srcPreset || DEFAULT_THEME.srcPreset; }
 function pickRandomPresetColor() {
     const used = new Set(getSettings().presets.map(p => String(p.color || '').toLowerCase()));
@@ -1758,14 +1763,15 @@ function compressImageFile(file, maxDim = 640) {
 }
 function openLoreIconEditor(book) {
     openInlineDialog({
-        title: `Icon for "${book}"`, message: 'Enter any emoji/symbol for the tab (entries stay clean):',
-        inputValue: getLorebookIcon(book), placeholder: DEFAULT_LORE_ICON, confirmLabel: 'Save',
-        extraHtml: `<div class="cr-emoji-quick-row">${QUICK_EMOJIS.map(em => `<button type="button" class="cr-emoji-btn" data-pick-emoji="${em}">${em}</button>`).join('')}</div>`,
-        onConfirm: v => {
-            const s = getSettings(), i = String(v ?? '').trim();
-            if (!i || i === DEFAULT_LORE_ICON) delete s.loreIcons[book]; else s.loreIcons[book] = i;
-            SillyTavern.getContext().saveSettingsDebounced(); renderRecallerPanel();
-        },
+        title: `Icon for "${book}"`, message: 'Enter any emoji/symbol, or leave blank for no icon:',
+        inputValue: getLorebookIcon(book), placeholder: 'None', confirmLabel: 'Save',
+                     extraHtml: `<div class="cr-emoji-quick-row"><button type="button" class="cr-pill-btn" data-pick-emoji="" style="height:32px;padding:0 9px;">None</button>${QUICK_EMOJIS.map(em => `<button type="button" class="cr-emoji-btn" data-pick-emoji="${em}">${em}</button>`).join('')}</div>`,
+                     onConfirm: v => {
+                         const s = getSettings(), i = String(v ?? '').trim();
+                         if (i === DEFAULT_LORE_ICON) delete s.loreIcons[book];
+                         else s.loreIcons[book] = i;
+                         SillyTavern.getContext().saveSettingsDebounced(); renderRecallerPanel();
+                     },
     });
     $('#cr_dlg_extra').off('click', '[data-pick-emoji]').on('click', '[data-pick-emoji]', function () { $('#cr_dlg_input').val(String($(this).attr('data-pick-emoji'))); });
 }
@@ -1778,7 +1784,7 @@ function openLorePickerModal() {
             ? '<div style="text-align:center;padding:20px;color:var(--cr-muted);">No lorebooks found.</div>'
             : sh.map(b => {
                 const pin = s.pinnedLorebooks.includes(b);
-                return `<div class="cr-lore-picker-row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(getLorebookIcon(b))} ${escapeHtml(b)}</span><button type="button" class="${pin ? 'cr-pill-btn cr-active' : 'cr-accent-btn'}" data-pick-lore="${escapeHtml(b)}">${pin ? 'Pinned ✓' : '+ Add Tab'}</button></div>`;
+                return `<div class="cr-lore-picker-row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${getLorebookIcon(b) ? `${escapeHtml(getLorebookIcon(b))} ` : ''}${escapeHtml(b)}</span><button type="button" class="${pin ? 'cr-pill-btn cr-active' : 'cr-accent-btn'}" data-pick-lore="${escapeHtml(b)}">${pin ? 'Pinned ✓' : '+ Add Tab'}</button></div>`;
             }).join(''));
     };
     $m.html(`<div class="cr-header" style="cursor:default;"><div class="cr-title-wrap"><i class="fa-solid fa-book-open cr-title-icon"></i><span class="cr-title">Add Lorebook Tab</span></div><button type="button" id="cr_lp_close" class="cr-icon-btn cr-close-btn">✕</button></div><div class="cr-modal-body"><input id="cr_lp_search" class="cr-search" type="search" placeholder="Search lorebooks..." /><div id="cr_lp_list" style="display:flex;flex-direction:column;gap:6px;max-height:48vh;overflow-y:auto;"></div><div style="font-size:0.8em;color:var(--cr-muted);">Read-only to Lorebook files. Entries inherit their existing ST placement config by default.</div></div>`).addClass('cr-open');
@@ -2073,7 +2079,7 @@ function openItemPopover(kind, key, el) {
 
 function renderTabsBar() {
     const s = getSettings();
-    const pin = s.pinnedLorebooks.map(b => `<button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === `lore:${b}` ? ' cr-active' : ''}" data-tab="${escapeHtml(`lore:${b}`)}"><span>${escapeHtml(getLorebookIcon(b))} ${escapeHtml(b)}</span><span class="cr-tab-unpin" data-unpin-lore="${escapeHtml(b)}" title="Remove tab">✕</span></button>`).join('');
+    const pin = s.pinnedLorebooks.map(b => { const ico = getLorebookIcon(b); return `<button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === `lore:${b}` ? ' cr-active' : ''}" data-tab="${escapeHtml(`lore:${b}`)}"><span>${ico ? `${escapeHtml(ico)} ` : ''}${escapeHtml(b)}</span><span class="cr-tab-unpin" data-unpin-lore="${escapeHtml(b)}" title="Remove tab">✕</span></button>`; }).join('');
     $('#cr_tabs').html(`<button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === 'chat' ? ' cr-active' : ''}" data-tab="chat">This Chat</button><button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === 'scenario' ? ' cr-active' : ''}" data-tab="scenario">This Scenario</button><button type="button" class="cr-tab${!uiState.showTheme && uiState.tab === 'presets' ? ' cr-active' : ''}" data-tab="presets">Presets</button>${pin}<button type="button" id="cr_add_lore_tab" class="cr-tab-add" title="Add Lorebook tab">+</button>`);
 }
 
@@ -2355,8 +2361,8 @@ function renderRecallerPanel() {
         $('#cr_preset_edit_name').text(ep.name);
     } else if (loreBook) {
         const ico = getLorebookIcon(loreBook);
-        $('#cr_context_label').text('Lorebook:'); $('#cr_context_value').text(`${ico} ${loreBook}`);
-        $('#cr_lore_icon_btn').text(ico);
+        $('#cr_context_label').text('Lorebook:'); $('#cr_context_value').text(ico ? `${ico} ${loreBook}` : loreBook);
+        $('#cr_lore_icon_btn').text(ico || 'None');
         $('#cr_lore_scope_bar').removeClass('cr-hidden').find('[data-lore-scope]').removeClass('cr-active');
         $(`#cr_lore_scope_bar [data-lore-scope="${uiState.loreScope}"]`).addClass('cr-active');
     }
