@@ -132,7 +132,7 @@ const BASE_FIELD_OPTIONS = [
 let macrosRegistered = false, slashRegistered = false, wiHookRegistered = false, inlineDialogCallback = null;
 const activeStack = new Set(), loreBookCache = new Map(), lazyCharCache = new Map(), tokenCache = new Map();
 const expandedPresetDescs = new Set(), registeredPulseClasses = new Set();
-let lastActiveSTEntries = new Set(), charMapCache = { ref: null, len: -1, byAvatar: new Map() };
+let lastActiveSTEntries = new Set(), charMapCache = { ref: null, len: -1, byAvatar: new Map() }, lastMacroMap = new Map();
 let searchTimer = null, presetSearchTimer = null;
 
 const uiState = {
@@ -1190,7 +1190,7 @@ function getMacroContextSources(ctx, s) {
 
 function detectActiveCardMacros(ctx, s) {
     const map = new Map();
-    if (!ctx || !Array.isArray(ctx.characters) || !ctx.characters.length) return map;
+    if (!ctx || !Array.isArray(ctx.characters) || !ctx.characters.length) { lastMacroMap = map; return map; }
     const regex = /\{\{(card|cardfield)::((?:(?!::|\}\}).)+)(?:::((?:(?!\}\}).)+))?\}\}/gi;
     const rawHits = new Map();
 
@@ -1224,6 +1224,7 @@ function detectActiveCardMacros(ctx, s) {
             tooltip: `Macro Active! Pulling:\n${lines.join('\n')}\nTip: Enable with Outlet to manage trigger/order without double-injecting.`,
         });
     }
+    lastMacroMap = map;
     return map;
 }
 
@@ -1526,21 +1527,21 @@ function getClearActionsState() {
     const lb = getTabLoreBookName();
 
     if (uiState.tab === 'chat') {
-        const hasChatOwn = Boolean(ck && (Object.keys(s.chats?.[ck] || {}).length > 0 || Object.keys(s.chatLore?.[ck] || {}).length > 0));
+        if (!ck) return { showClearPage: false, pageLabel: 'Clear Selection', showClearAll: false };
+        const hasChatOwn = Boolean(Object.keys(s.chats?.[ck] || {}).length > 0 || Object.keys(s.chatLore?.[ck] || {}).length > 0);
         let hasAnyActive = false;
-        const avs = new Set([...Object.keys((sa && s.scenarios?.[sa]) || {}), ...Object.keys((ck && s.chats?.[ck]) || {})]);
+        const avs = new Set([...Object.keys((sa && s.scenarios?.[sa]) || {}), ...Object.keys(s.chats?.[ck] || {})]);
         for (const p of [...getLinkedPresets('chat', ck), ...getLinkedPresets('scenario', sa)]) {
             for (const a of Object.keys(p.entries || {})) avs.add(a);
         }
         for (const av of avs) { if (resolveEffectiveChatEntry(av).cfg.enabled) { hasAnyActive = true; break; } }
         if (!hasAnyActive) {
-            const wks = new Set([...Object.keys((sa && s.scenarioLore?.[sa]) || {}), ...Object.keys((ck && s.chatLore?.[ck]) || {})]);
+            const wks = new Set([...Object.keys((sa && s.scenarioLore?.[sa]) || {}), ...Object.keys(s.chatLore?.[ck] || {})]);
             for (const wk of wks) {
                 const p = parseLoreKey(wk), raw = p ? loreBookCache.get(p.bookName)?.entries?.[p.uid] : null;
                 if (raw && s.pinnedLorebooks.includes(p.bookName) && resolveEffectiveLoreEntry(wk, raw).cfg.enabled) { hasAnyActive = true; break; }
             }
         }
-        if (!hasAnyActive && ck && (s.chatPresets?.[ck]?.length > 0)) hasAnyActive = true;
         return { showClearPage: hasChatOwn, pageLabel: 'Clear Selection', showClearAll: hasAnyActive };
     }
     if (uiState.tab === 'scenario') {
@@ -2627,9 +2628,27 @@ function ensureUI() {
 
     $('#cr_body').on('click', '#cr_unhide_all_btn', () => {
         const s = getSettings(), lb = getTabLoreBookName();
-        if (lb) { const pref = `wi::${lb}::`; s.hiddenLore = s.hiddenLore.filter(wk => !wk.startsWith(pref)); }
-        else { s.hiddenCards = []; s.hiddenLore = []; }
-        SillyTavern.getContext().saveSettingsDebounced(); renderRecallerPanel();
+        if (lb) {
+            const pref = `wi::${lb}::`;
+            s.hiddenLore = s.hiddenLore.filter(wk => !wk.startsWith(pref));
+        } else {
+            s.hiddenCards = [];
+            if (uiState.tab === 'chat' || uiState.tab === 'scenario') {
+                const visibleLore = new Set();
+                for (const b of s.pinnedLorebooks) {
+                    const bd = loreBookCache.get(b);
+                    if (!bd?.entries) continue;
+                    for (const raw of Object.values(bd.entries)) {
+                        if (!raw) continue;
+                        const k = makeLoreKey(b, raw.uid), e = getDisplayItem('lore', k);
+                        if (e.cfg.enabled || e.source === 'override') visibleLore.add(k);
+                    }
+                }
+                s.hiddenLore = s.hiddenLore.filter(wk => !visibleLore.has(wk));
+            }
+        }
+        SillyTavern.getContext().saveSettingsDebounced();
+        renderRecallerPanel();
     });
 
     $('#cr_body').on('input change', '[data-theme-key]', function () { const k = String($(this).attr('data-theme-key')), v = String($(this).val() ?? ''); getSettings().theme[k] = v; $(this).siblings('[data-theme-swatch]').val(cssColorToHex(v)); applyTheme(); SillyTavern.getContext().saveSettingsDebounced(); });
@@ -2732,8 +2751,10 @@ function ensureUI() {
             if (ic) $sc.find('.cr-ctrl-combo').html(`<span class="cr-combo-tray-label">Fields:</span>${buildComboPillsHtml(e.cfg.customCombo)}`);
             refreshCounters();
         }
-        if (el.tagName === 'SELECT') autoSizeSelect(el);
-        const macroMap = isLoreTab() ? null : detectActiveCardMacros(SillyTavern.getContext(), getSettings());
+        const needsMacroScan = (p === 'position' || p === 'strategy' || p === 'field');
+        const macroMap = isLoreTab()
+            ? null
+            : (needsMacroScan ? detectActiveCardMacros(SillyTavern.getContext(), getSettings()) : lastMacroMap);
         if (uiState.viewMode === 'gallery') {
             const $c = getVisualCardEl(k, key); if ($c.length) updateCardChips($c, k, key, e, macroMap);
             if ($('#cr_card_popover').hasClass('cr-open') && uiState.popoverItem?.kind === k && uiState.popoverItem?.key === key) {
